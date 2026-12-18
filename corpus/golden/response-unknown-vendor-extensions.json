@@ -1,0 +1,33 @@
+{
+  "model": "vendor-next-preview",
+  "content": [
+    {
+      "$type": "text",
+      "text": "Here is the answer with an experimental vendor block."
+    },
+    {
+      "type": "server_tool_use",
+      "id": "srvtoolu_01",
+      "name": "web_search",
+      "input": {
+        "query": "distributed consensus",
+        "cursor": null,
+        "exactBudget": 412000.00,
+        "traceId": 9007199254740993
+      }
+    },
+    {
+      "$type": "future_citation_span",
+      "startOffset": 0,
+      "endOffset": 52,
+      "verifierMeta": null
+    }
+  ],
+  "stopReason": "model_context_window_exceeded",
+  "usage": {
+    "inputTokens": 1200,
+    "outputTokens": 450,
+    "reasoningTokens": 100,
+    "reasoningSource": "vendor_estimated"
+  }
+}

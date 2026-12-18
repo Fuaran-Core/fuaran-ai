@@ -1,0 +1,31 @@
+{
+  "version": {
+    "providerId": "openai",
+    "modelId": "text-embedding-3-small",
+    "dimensions": 4
+  },
+  "vectors": [
+    {
+      "index": 0,
+      "values": [
+        0.5,
+        -0.25,
+        0.75,
+        0.125
+      ]
+    },
+    {
+      "index": 1,
+      "values": [
+        -0.5,
+        0.625,
+        0.25,
+        -0.375
+      ]
+    }
+  ],
+  "usage": {
+    "inputTokens": 18,
+    "outputTokens": 0
+  }
+}

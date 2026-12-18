@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "golden": [
+    {
+      "id": "golden-request-multimodal-cached-schema",
+      "kind": "call_request",
+      "file": "golden/request-multimodal-cached-schema.json"
+    },
+    {
+      "id": "golden-request-grammar-constraint",
+      "kind": "call_request",
+      "file": "golden/request-grammar-constraint.json"
+    },
+    {
+      "id": "golden-response-ordered-blocks-and-usage",
+      "kind": "call_response",
+      "file": "golden/response-ordered-blocks-and-usage.json"
+    },
+    {
+      "id": "golden-response-unknown-vendor-extensions",
+      "kind": "call_response",
+      "file": "golden/response-unknown-vendor-extensions.json"
+    },
+    {
+      "id": "golden-errors-retry-after-and-exhausted",
+      "kind": "provider_error_list",
+      "file": "golden/errors-retry-after-and-exhausted.json"
+    },
+    {
+      "id": "golden-stream-events-sequence",
+      "kind": "stream_event_list",
+      "file": "golden/stream-events-sequence.json"
+    },
+    {
+      "id": "golden-embeddings-batch-request",
+      "kind": "embedding_request",
+      "file": "golden/embeddings-batch-request.json"
+    },
+    {
+      "id": "golden-embeddings-batch-response",
+      "kind": "embedding_response",
+      "file": "golden/embeddings-batch-response.json"
+    },
+    {
+      "id": "golden-capabilities-snapshot",
+      "kind": "model_capabilities_list",
+      "file": "golden/capabilities-snapshot.json"
+    }
+  ],
+  "captures": [
+    {
+      "id": "capture-anthropic-messages-thinking-tool-use",
+      "vendor": "anthropic",
+      "surface": "anthropic_messages",
+      "kind": "vendor_response",
+      "file": "captures/anthropic/messages-thinking-tool-use.response.json"
+    },
+    {
+      "id": "capture-anthropic-messages-stream",
+      "vendor": "anthropic",
+      "surface": "anthropic_messages",
+      "kind": "vendor_sse",
+      "file": "captures/anthropic/messages-stream.sse.json"
+    },
+    {
+      "id": "capture-anthropic-rate-limit-429",
+      "vendor": "anthropic",
+      "surface": "anthropic_messages",
+      "kind": "vendor_error",
+      "file": "captures/anthropic/rate-limit-429.error.json"
+    },
+    {
+      "id": "capture-openai-chat-tool-calls-cached",
+      "vendor": "openai",
+      "surface": "openai_chat_completions",
+      "kind": "vendor_response",
+      "file": "captures/openai-chat/chat-tool-calls-cached.response.json"
+    },
+    {
+      "id": "capture-openai-chat-stream",
+      "vendor": "openai",
+      "surface": "openai_chat_completions",
+      "kind": "vendor_sse",
+      "file": "captures/openai-chat/chat-stream.sse.json"
+    },
+    {
+      "id": "capture-openai-responses-reasoning-function-call",
+      "vendor": "openai",
+      "surface": "openai_responses",
+      "kind": "vendor_response",
+      "file": "captures/openai-responses/responses-reasoning-function-call.response.json"
+    },
+    {
+      "id": "capture-openai-responses-stream",
+      "vendor": "openai",
+      "surface": "openai_responses",
+      "kind": "vendor_sse",
+      "file": "captures/openai-responses/responses-stream.sse.json"
+    },
+    {
+      "id": "capture-gemini-generate-content-thought-and-function-call",
+      "vendor": "google",
+      "surface": "gemini_generate_content",
+      "kind": "vendor_response",
+      "file": "captures/gemini/generate-content-thought-and-function-call.response.json"
+    },
+    {
+      "id": "capture-gemini-stream-generate-content",
+      "vendor": "google",
+      "surface": "gemini_generate_content",
+      "kind": "vendor_sse",
+      "file": "captures/gemini/stream-generate-content.sse.json"
+    }
+  ]
+}

@@ -1,0 +1,2405 @@
+{
+  "contracts": [
+    {
+      "doc": "Unified ordered-block model invocation, streaming, and batch embedding contract.",
+      "methods": [
+        {
+          "arguments": [
+            {
+              "doc": "Ordered-block model invocation request.",
+              "name": "request",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "record",
+                "name": "CallRequest"
+              }
+            }
+          ],
+          "auditKind": "model_call",
+          "authority": [
+            "provider_caller"
+          ],
+          "destination": true,
+          "doc": "Invoke a model for a single turn and return its ordered content blocks and usage.",
+          "effect": {
+            "determinism": "network",
+            "host": "readsHost"
+          },
+          "id": "call",
+          "record": {
+            "arguments": true,
+            "result": true
+          },
+          "result": {
+            "$type": "record",
+            "name": "CallResponse"
+          },
+          "serves": [
+            1
+          ]
+        },
+        {
+          "arguments": [
+            {
+              "doc": "Batch text embedding request.",
+              "name": "request",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "record",
+                "name": "EmbeddingRequest"
+              }
+            }
+          ],
+          "auditKind": "model_embed",
+          "authority": [
+            "provider_caller"
+          ],
+          "destination": true,
+          "doc": "Compute dense float32 embeddings for an ordered batch of texts.",
+          "effect": {
+            "determinism": "network",
+            "host": "readsHost"
+          },
+          "id": "embed",
+          "idempotent": true,
+          "record": {
+            "arguments": true,
+            "result": false
+          },
+          "result": {
+            "$type": "record",
+            "name": "EmbeddingResponse"
+          },
+          "serves": [
+            1
+          ]
+        },
+        {
+          "arguments": [
+            {
+              "doc": "Ordered-block streaming model request.",
+              "name": "request",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "record",
+                "name": "CallRequest"
+              }
+            }
+          ],
+          "auditKind": "model_stream",
+          "authority": [
+            "provider_caller"
+          ],
+          "destination": true,
+          "doc": "Stream closed incremental turn events for a single model invocation.",
+          "effect": {
+            "determinism": "network",
+            "host": "readsHost"
+          },
+          "id": "stream",
+          "record": {
+            "arguments": true,
+            "result": true
+          },
+          "result": {
+            "$type": "union",
+            "args": [],
+            "name": "StreamEvent"
+          },
+          "serves": [
+            1
+          ],
+          "shape": "stream"
+        }
+      ],
+      "name": "ModelProvider"
+    }
+  ],
+  "defaults": [],
+  "enums": [],
+  "harden": {
+    "gatedKind": "",
+    "placeholderField": "",
+    "placeholderKind": "",
+    "textLiteralCase": "",
+    "textLiteralField": "",
+    "transparentUnions": [],
+    "valueLiteralCase": "",
+    "valueLiteralField": ""
+  },
+  "kinds": [],
+  "nodeFields": [],
+  "records": [
+    {
+      "annotations": {
+        "doc": "Ordered key-value metadata attribute on a governed block."
+      },
+      "fields": [
+        {
+          "name": "key",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "value",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        }
+      ],
+      "name": "AttributeEntry"
+    },
+    {
+      "annotations": {
+        "doc": "Verifiable provenance metadata attached to a governed block."
+      },
+      "fields": [
+        {
+          "name": "kind",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "request",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "hosted",
+            "hostSurface": {
+              "decode": "Fuaran.Core.JDoc.ofJVal",
+              "encode": "Fuaran.Core.JDoc.toJVal",
+              "fsharp": "Fuaran.Core.JDoc",
+              "refusal": "typed"
+            },
+            "wire": "json"
+          }
+        },
+        {
+          "name": "factIds",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "str"
+            }
+          }
+        },
+        {
+          "name": "withheld",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "record",
+              "name": "WithheldCount"
+            }
+          }
+        },
+        {
+          "name": "citations",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "str"
+            }
+          }
+        },
+        {
+          "name": "attributes",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "record",
+              "name": "AttributeEntry"
+            }
+          }
+        }
+      ],
+      "name": "BlockProvenance"
+    },
+    {
+      "annotations": {
+        "doc": "Prompt-cache breakpoint instruction attached to a call request."
+      },
+      "fields": [
+        {
+          "name": "target",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "union",
+            "args": [],
+            "name": "CacheTarget"
+          }
+        },
+        {
+          "name": "scope",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "union",
+            "args": [],
+            "name": "CacheScope"
+          }
+        },
+        {
+          "name": "ttlSeconds",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "int"
+          }
+        }
+      ],
+      "name": "CacheHint"
+    },
+    {
+      "annotations": {
+        "doc": "Per-call configuration options accompanying a call request."
+      },
+      "fields": [
+        {
+          "name": "model",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "maxTokens",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "int"
+          }
+        },
+        {
+          "name": "temperature",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "float"
+          }
+        },
+        {
+          "name": "effort",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "thinking",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "union",
+            "args": [],
+            "name": "ThinkingMode"
+          }
+        },
+        {
+          "name": "cacheHints",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "record",
+              "name": "CacheHint"
+            }
+          }
+        },
+        {
+          "name": "toolChoice",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "union",
+            "args": [],
+            "name": "ToolChoice"
+          }
+        },
+        {
+          "name": "responseSchema",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "union",
+            "args": [],
+            "name": "OutputConstraint"
+          }
+        },
+        {
+          "name": "stopSequences",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "str"
+            }
+          }
+        }
+      ],
+      "name": "CallOptions"
+    },
+    {
+      "annotations": {
+        "doc": "Provider-neutral model invocation request."
+      },
+      "fields": [
+        {
+          "name": "system",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "union",
+              "args": [],
+              "name": "ContentBlock"
+            }
+          }
+        },
+        {
+          "name": "messages",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "record",
+              "name": "Message"
+            }
+          }
+        },
+        {
+          "name": "tools",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "record",
+              "name": "ToolDefinition"
+            }
+          }
+        },
+        {
+          "name": "options",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "record",
+            "name": "CallOptions"
+          }
+        }
+      ],
+      "name": "CallRequest"
+    },
+    {
+      "annotations": {
+        "doc": "Provider-neutral model invocation response."
+      },
+      "fields": [
+        {
+          "name": "model",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "content",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "union",
+              "args": [],
+              "name": "ContentBlock"
+            }
+          }
+        },
+        {
+          "name": "stopReason",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "usage",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "record",
+            "name": "Usage"
+          }
+        },
+        {
+          "name": "modelOutcome",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "union",
+            "args": [],
+            "name": "ModelOverrideOutcome"
+          }
+        }
+      ],
+      "name": "CallResponse"
+    },
+    {
+      "annotations": {
+        "doc": "Unified batch embedding request."
+      },
+      "fields": [
+        {
+          "name": "model",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "inputs",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "str"
+            }
+          }
+        },
+        {
+          "name": "dimensions",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "int"
+          }
+        }
+      ],
+      "name": "EmbeddingRequest"
+    },
+    {
+      "annotations": {
+        "doc": "Unified batch embedding response."
+      },
+      "fields": [
+        {
+          "name": "version",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "record",
+            "name": "EmbeddingVersion"
+          }
+        },
+        {
+          "name": "vectors",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "record",
+              "name": "EmbeddingVector"
+            }
+          }
+        },
+        {
+          "name": "usage",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "record",
+            "name": "Usage"
+          }
+        }
+      ],
+      "name": "EmbeddingResponse"
+    },
+    {
+      "annotations": {
+        "doc": "Single embedding vector paired with its batch index."
+      },
+      "fields": [
+        {
+          "name": "index",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "int"
+          }
+        },
+        {
+          "name": "values",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "float"
+            }
+          }
+        }
+      ],
+      "name": "EmbeddingVector"
+    },
+    {
+      "annotations": {
+        "doc": "Identity stamp of an embedding model."
+      },
+      "fields": [
+        {
+          "name": "providerId",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "modelId",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "dimensions",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "int"
+          }
+        }
+      ],
+      "name": "EmbeddingVersion"
+    },
+    {
+      "annotations": {
+        "doc": "Parsed Server-Sent Events frame."
+      },
+      "fields": [
+        {
+          "name": "event",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "data",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "id",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "retryMs",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "int64"
+          }
+        }
+      ],
+      "name": "EventFrame"
+    },
+    {
+      "annotations": {
+        "doc": "Ordered-block conversation message."
+      },
+      "fields": [
+        {
+          "name": "role",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "content",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "union",
+              "args": [],
+              "name": "ContentBlock"
+            }
+          }
+        }
+      ],
+      "name": "Message"
+    },
+    {
+      "annotations": {
+        "doc": "Static, publicly documented vendor capability facts for a single model surface."
+      },
+      "fields": [
+        {
+          "name": "provider",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "union",
+            "args": [],
+            "name": "ProviderFamily"
+          }
+        },
+        {
+          "name": "modelId",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "apiSurface",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "union",
+            "args": [],
+            "name": "ApiSurface"
+          }
+        },
+        {
+          "name": "contextWindowTokens",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "int"
+          }
+        },
+        {
+          "name": "maxOutputTokens",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "int"
+          }
+        },
+        {
+          "name": "inputModalities",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "str"
+            }
+          }
+        },
+        {
+          "name": "outputModalities",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "str"
+            }
+          }
+        },
+        {
+          "name": "supportsStreaming",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "bool"
+          }
+        },
+        {
+          "name": "supportsToolUse",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "bool"
+          }
+        },
+        {
+          "name": "supportsParallelToolCalls",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "bool"
+          }
+        },
+        {
+          "name": "supportsPromptCaching",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "bool"
+          }
+        },
+        {
+          "name": "supportsThinking",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "bool"
+          }
+        },
+        {
+          "name": "supportsEffort",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "bool"
+          }
+        },
+        {
+          "name": "structuredOutput",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "union",
+            "args": [],
+            "name": "StructuredOutputSupport"
+          }
+        }
+      ],
+      "name": "ModelCapabilities"
+    },
+    {
+      "annotations": {
+        "doc": "Server-advised back-off duration in milliseconds."
+      },
+      "fields": [
+        {
+          "name": "delayMs",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "int64"
+          }
+        }
+      ],
+      "name": "RetryAfter"
+    },
+    {
+      "annotations": {
+        "doc": "Tool schema exposed to a model on a call."
+      },
+      "fields": [
+        {
+          "name": "name",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "description",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "inputSchema",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "hosted",
+            "hostSurface": {
+              "decode": "Fuaran.Core.JDoc.ofJVal",
+              "encode": "Fuaran.Core.JDoc.toJVal",
+              "fsharp": "Fuaran.Core.JDoc",
+              "refusal": "typed"
+            },
+            "wire": "json"
+          }
+        },
+        {
+          "name": "strict",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "bool"
+          }
+        }
+      ],
+      "name": "ToolDefinition"
+    },
+    {
+      "annotations": {
+        "doc": "Unified five-counter token accounting for a single provider turn."
+      },
+      "fields": [
+        {
+          "name": "inputTokens",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "int"
+          }
+        },
+        {
+          "name": "outputTokens",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "int"
+          }
+        },
+        {
+          "name": "cacheReadTokens",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "int"
+          }
+        },
+        {
+          "name": "cacheCreationTokens",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "int"
+          }
+        },
+        {
+          "name": "reasoningTokens",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "int"
+          }
+        },
+        {
+          "name": "reasoningSource",
+          "optionality": {
+            "$type": "optional"
+          },
+          "type": {
+            "$type": "str"
+          }
+        }
+      ],
+      "name": "Usage"
+    },
+    {
+      "annotations": {
+        "doc": "Count of items withheld under a named disclosure policy."
+      },
+      "fields": [
+        {
+          "name": "policyId",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "str"
+          }
+        },
+        {
+          "name": "count",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "int"
+          }
+        }
+      ],
+      "name": "WithheldCount"
+    }
+  ],
+  "unions": [
+    {
+      "annotations": {
+        "doc": "Wire protocol surface spoken by a model endpoint."
+      },
+      "cases": [
+        {
+          "fields": [],
+          "tag": "anthropic_messages"
+        },
+        {
+          "fields": [],
+          "tag": "openai_chat_completions"
+        },
+        {
+          "fields": [],
+          "tag": "openai_responses"
+        },
+        {
+          "fields": [],
+          "tag": "gemini_generate_content"
+        },
+        {
+          "fields": [],
+          "tag": "openai_embeddings"
+        },
+        {
+          "fields": [],
+          "tag": "gemini_embeddings"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "ApiSurface",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Cache isolation and sharing semantics for a prompt-cache breakpoint."
+      },
+      "cases": [
+        {
+          "fields": [],
+          "tag": "shared"
+        },
+        {
+          "fields": [
+            {
+              "name": "projectionDigest",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "role_projected"
+        },
+        {
+          "fields": [],
+          "tag": "ephemeral_turn"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "CacheScope",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Position in a call request where a prompt-cache breakpoint attaches."
+      },
+      "cases": [
+        {
+          "fields": [],
+          "tag": "tools"
+        },
+        {
+          "fields": [
+            {
+              "name": "index",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            }
+          ],
+          "tag": "system_block"
+        },
+        {
+          "fields": [
+            {
+              "name": "messageIndex",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "blockIndex",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            }
+          ],
+          "tag": "message_block"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "CacheTarget",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Ordered content block within a system prompt or message turn."
+      },
+      "cases": [
+        {
+          "fields": [
+            {
+              "name": "text",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "text"
+        },
+        {
+          "fields": [
+            {
+              "name": "source",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "union",
+                "args": [],
+                "name": "ImageSource"
+              }
+            }
+          ],
+          "tag": "image"
+        },
+        {
+          "fields": [
+            {
+              "name": "id",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "name",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "input",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "tool_use"
+        },
+        {
+          "fields": [
+            {
+              "name": "toolUseId",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "toolName",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "content",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "union",
+                "args": [],
+                "name": "ToolResultContent"
+              }
+            },
+            {
+              "name": "isError",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "bool"
+              }
+            }
+          ],
+          "tag": "tool_result"
+        },
+        {
+          "fields": [
+            {
+              "name": "text",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "signature",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "thinking"
+        },
+        {
+          "fields": [
+            {
+              "name": "data",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "redacted_thinking"
+        },
+        {
+          "fields": [
+            {
+              "name": "summary",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "payload",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            },
+            {
+              "name": "provenance",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "record",
+                "name": "BlockProvenance"
+              }
+            }
+          ],
+          "tag": "governed_block"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "ContentBlock",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Source of an image content block."
+      },
+      "cases": [
+        {
+          "fields": [
+            {
+              "name": "mediaType",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "data",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "base64"
+        },
+        {
+          "fields": [
+            {
+              "name": "mediaType",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "url",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "url"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "ImageSource",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Closed audit record of per-call model override resolution."
+      },
+      "cases": [
+        {
+          "fields": [
+            {
+              "name": "model",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "configured"
+        },
+        {
+          "fields": [
+            {
+              "name": "model",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "override_honoured"
+        },
+        {
+          "fields": [
+            {
+              "name": "requested",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "served",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "reason",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "override_fell_back"
+        }
+      ],
+      "name": "ModelOverrideOutcome",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Structured-output JSON Schema or grammar constraint descriptor."
+      },
+      "cases": [
+        {
+          "fields": [],
+          "tag": "json_object"
+        },
+        {
+          "fields": [
+            {
+              "name": "name",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "description",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "schema",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            },
+            {
+              "name": "strict",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "bool"
+              }
+            }
+          ],
+          "tag": "json_schema"
+        },
+        {
+          "fields": [
+            {
+              "name": "syntax",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "definition",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "grammar"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "OutputConstraint",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Unified provider failure taxonomy."
+      },
+      "cases": [
+        {
+          "fields": [
+            {
+              "name": "message",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "configuration"
+        },
+        {
+          "fields": [
+            {
+              "name": "statusCode",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "message",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "authentication"
+        },
+        {
+          "fields": [
+            {
+              "name": "statusCode",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "retryAfter",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "record",
+                "name": "RetryAfter"
+              }
+            },
+            {
+              "name": "message",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "rate_limited"
+        },
+        {
+          "fields": [
+            {
+              "name": "statusCode",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "retryAfter",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "record",
+                "name": "RetryAfter"
+              }
+            },
+            {
+              "name": "message",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "transient_server"
+        },
+        {
+          "fields": [
+            {
+              "name": "message",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "transient_network"
+        },
+        {
+          "fields": [
+            {
+              "name": "statusCode",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "message",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "permanent_client"
+        },
+        {
+          "fields": [
+            {
+              "name": "detail",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "malformed_response"
+        },
+        {
+          "fields": [
+            {
+              "name": "partialBlocks",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "list",
+                "of": {
+                  "$type": "union",
+                  "args": [],
+                  "name": "ContentBlock"
+                }
+              }
+            },
+            {
+              "name": "detail",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "stream_aborted"
+        },
+        {
+          "fields": [
+            {
+              "name": "attempts",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "lastError",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "union",
+                "args": [],
+                "name": "ProviderError"
+              }
+            }
+          ],
+          "tag": "retries_exhausted"
+        },
+        {
+          "fields": [
+            {
+              "name": "capability",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "detail",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "unsupported_capability"
+        },
+        {
+          "fields": [
+            {
+              "name": "feature",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "detail",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "schema_unsupported"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "ProviderError",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Vendor family of a model provider."
+      },
+      "cases": [
+        {
+          "fields": [],
+          "tag": "anthropic"
+        },
+        {
+          "fields": [],
+          "tag": "openai"
+        },
+        {
+          "fields": [],
+          "tag": "google"
+        },
+        {
+          "fields": [
+            {
+              "name": "providerId",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "openai_compatible"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "ProviderFamily",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Closed streaming event vocabulary across model vendors."
+      },
+      "cases": [
+        {
+          "fields": [
+            {
+              "name": "index",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "text",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "text_delta"
+        },
+        {
+          "fields": [
+            {
+              "name": "index",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "id",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "name",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "tool_use_start"
+        },
+        {
+          "fields": [
+            {
+              "name": "index",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "partialJson",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "tool_input_delta"
+        },
+        {
+          "fields": [
+            {
+              "name": "index",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "text",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "signature",
+              "optionality": {
+                "$type": "optional"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "thinking_delta"
+        },
+        {
+          "fields": [
+            {
+              "name": "usage",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "record",
+                "name": "Usage"
+              }
+            }
+          ],
+          "tag": "usage_delta"
+        },
+        {
+          "fields": [
+            {
+              "name": "stopReason",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "message_stop"
+        },
+        {
+          "fields": [
+            {
+              "name": "error",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "union",
+                "args": [],
+                "name": "ProviderError"
+              }
+            }
+          ],
+          "tag": "stream_error"
+        }
+      ],
+      "name": "StreamEvent",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Documented level of native structured-output support."
+      },
+      "cases": [
+        {
+          "fields": [],
+          "tag": "unsupported"
+        },
+        {
+          "fields": [],
+          "tag": "json_mode_only"
+        },
+        {
+          "fields": [],
+          "tag": "strict_json_schema"
+        },
+        {
+          "fields": [],
+          "tag": "grammar_and_json_schema"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "StructuredOutputSupport",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Extended thinking mode configuration."
+      },
+      "cases": [
+        {
+          "fields": [],
+          "tag": "disabled"
+        },
+        {
+          "fields": [],
+          "tag": "adaptive"
+        },
+        {
+          "fields": [
+            {
+              "name": "budgetTokens",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            }
+          ],
+          "tag": "budgeted"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "ThinkingMode",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Tool-selection policy for a model turn."
+      },
+      "cases": [
+        {
+          "fields": [],
+          "tag": "auto"
+        },
+        {
+          "fields": [],
+          "tag": "any"
+        },
+        {
+          "fields": [],
+          "tag": "none"
+        },
+        {
+          "fields": [
+            {
+              "name": "toolName",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "specific"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "ToolChoice",
+      "params": []
+    },
+    {
+      "annotations": {
+        "doc": "Payload returned inside a tool-result content block."
+      },
+      "cases": [
+        {
+          "fields": [
+            {
+              "name": "text",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "text"
+        },
+        {
+          "fields": [
+            {
+              "name": "value",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "json"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "ToolResultContent",
+      "params": []
+    }
+  ],
+  "version": 1,
+  "wire": {
+    "discriminator": "$type",
+    "keyOrder": "declared",
+    "nodeEnvelope": "nestedKind"
+  }
+}

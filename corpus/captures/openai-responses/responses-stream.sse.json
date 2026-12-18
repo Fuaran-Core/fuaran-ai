@@ -1,0 +1,26 @@
+[
+  {
+    "event": "response.created",
+    "data": "{\"type\":\"response.created\",\"response\":{\"id\":\"resp_ScrubbedRespStream01\",\"status\":\"in_progress\",\"model\":\"o3-2025-04-16\",\"output\":[]}}"
+  },
+  {
+    "event": "response.reasoning_summary_text.delta",
+    "data": "{\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_Stream01\",\"output_index\":0,\"summary_index\":0,\"delta\":\"Selecting weather tool.\"}"
+  },
+  {
+    "event": "response.output_text.delta",
+    "data": "{\"type\":\"response.output_text.delta\",\"item_id\":\"msg_Stream01\",\"output_index\":1,\"content_index\":0,\"delta\":\"Calling lookup_weather.\"}"
+  },
+  {
+    "event": "response.output_item.added",
+    "data": "{\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"id\":\"fc_Stream01\",\"type\":\"function_call\",\"status\":\"in_progress\",\"call_id\":\"call_RespStream01\",\"name\":\"lookup_weather\",\"arguments\":\"\"}}"
+  },
+  {
+    "event": "response.function_call_arguments.delta",
+    "data": "{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_Stream01\",\"output_index\":2,\"delta\":\"{\\\"city\\\":\\\"Edinburgh\\\"}\"}"
+  },
+  {
+    "event": "response.completed",
+    "data": "{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ScrubbedRespStream01\",\"status\":\"completed\",\"model\":\"o3-2025-04-16\",\"usage\":{\"input_tokens\":1420,\"input_tokens_details\":{\"cached_tokens\":1024},\"output_tokens\":160,\"output_tokens_details\":{\"reasoning_tokens\":112},\"total_tokens\":1580}}}"
+  }
+]

@@ -1,0 +1,36 @@
+{
+  "model": "claude-sonnet-4-6",
+  "content": [
+    {
+      "$type": "thinking",
+      "text": "The latency is 42.5ms and error rate is 0.1%, well within SLO.",
+      "signature": "sig_opaque_turn2_v1"
+    },
+    {
+      "$type": "text",
+      "text": "Gateway latency is nominal; fetching regional breakdown next."
+    },
+    {
+      "$type": "tool_use",
+      "id": "call_region_02",
+      "name": "query_metrics",
+      "input": {
+        "service": "gateway",
+        "region": "eu-west-1"
+      }
+    }
+  ],
+  "stopReason": "tool_use",
+  "usage": {
+    "inputTokens": 320,
+    "outputTokens": 185,
+    "cacheReadTokens": 2048,
+    "cacheCreationTokens": 512,
+    "reasoningTokens": 64,
+    "reasoningSource": "native"
+  },
+  "modelOutcome": {
+    "$type": "override_honoured",
+    "model": "claude-sonnet-4-6"
+  }
+}

@@ -1,0 +1,20 @@
+[
+  {
+    "data": "{\"id\":\"chatcmpl-ScrubbedChatStream01\",\"object\":\"chat.completion.chunk\",\"created\":1766080005,\"model\":\"gpt-4o-2024-11-20\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Checking \"},\"finish_reason\":null}]}"
+  },
+  {
+    "data": "{\"id\":\"chatcmpl-ScrubbedChatStream01\",\"object\":\"chat.completion.chunk\",\"created\":1766080005,\"model\":\"gpt-4o-2024-11-20\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Edinburgh.\"},\"finish_reason\":null}]}"
+  },
+  {
+    "data": "{\"id\":\"chatcmpl-ScrubbedChatStream01\",\"object\":\"chat.completion.chunk\",\"created\":1766080005,\"model\":\"gpt-4o-2024-11-20\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ScrubbedStreamTool01\",\"type\":\"function\",\"function\":{\"name\":\"lookup_weather\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}"
+  },
+  {
+    "data": "{\"id\":\"chatcmpl-ScrubbedChatStream01\",\"object\":\"chat.completion.chunk\",\"created\":1766080005,\"model\":\"gpt-4o-2024-11-20\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\":\\\"Edinburgh\\\"}\"}}]},\"finish_reason\":null}]}"
+  },
+  {
+    "data": "{\"id\":\"chatcmpl-ScrubbedChatStream01\",\"object\":\"chat.completion.chunk\",\"created\":1766080005,\"model\":\"gpt-4o-2024-11-20\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":512,\"completion_tokens\":24,\"total_tokens\":536,\"prompt_tokens_details\":{\"cached_tokens\":384},\"completion_tokens_details\":{\"reasoning_tokens\":0}}}"
+  },
+  {
+    "data": "[DONE]"
+  }
+]

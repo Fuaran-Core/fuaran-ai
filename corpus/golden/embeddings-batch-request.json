@@ -1,0 +1,8 @@
+{
+  "model": "text-embedding-3-small",
+  "inputs": [
+    "Quarterly latency summary across edge gateways",
+    "Cache hit ratio under role-projected schema prefixes"
+  ],
+  "dimensions": 4
+}

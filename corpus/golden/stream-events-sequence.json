@@ -1,0 +1,45 @@
+[
+  {
+    "$type": "thinking_delta",
+    "index": 0,
+    "text": "Checking tool schema first.",
+    "signature": "sig_stream_chunk_01"
+  },
+  {
+    "$type": "text_delta",
+    "index": 1,
+    "text": "Querying metrics now."
+  },
+  {
+    "$type": "tool_use_start",
+    "index": 2,
+    "id": "call_stream_01",
+    "name": "query_metrics"
+  },
+  {
+    "$type": "tool_input_delta",
+    "index": 2,
+    "partialJson": "{\"service\":\"gateway\",\"windowMinutes\":15}"
+  },
+  {
+    "$type": "usage_delta",
+    "usage": {
+      "inputTokens": 410,
+      "outputTokens": 92,
+      "cacheReadTokens": 1024,
+      "reasoningTokens": 28,
+      "reasoningSource": "provider_detail"
+    }
+  },
+  {
+    "$type": "message_stop",
+    "stopReason": "tool_use"
+  },
+  {
+    "$type": "stream_error",
+    "error": {
+      "$type": "transient_network",
+      "message": "Connection reset after message stop."
+    }
+  }
+]

@@ -1,0 +1,55 @@
+[
+  {
+    "$type": "rate_limited",
+    "statusCode": 429,
+    "retryAfter": {
+      "delayMs": "15000"
+    },
+    "message": "Token rate limit exceeded for organization."
+  },
+  {
+    "$type": "transient_server",
+    "statusCode": 529,
+    "retryAfter": {
+      "delayMs": "5000"
+    },
+    "message": "Upstream model cluster temporarily overloaded."
+  },
+  {
+    "$type": "stream_aborted",
+    "partialBlocks": [
+      {
+        "$type": "text",
+        "text": "Partial streamed prefix before socket drop"
+      }
+    ],
+    "detail": "Unexpected EOF while reading SSE stream."
+  },
+  {
+    "$type": "retries_exhausted",
+    "attempts": 3,
+    "lastError": {
+      "$type": "rate_limited",
+      "statusCode": 429,
+      "retryAfter": {
+        "delayMs": "30000"
+      },
+      "message": "Rate limit persisted through retry budget."
+    }
+  },
+  {
+    "$type": "unsupported_capability",
+    "capability": "image_input",
+    "detail": "Target embedding model does not accept image blocks."
+  },
+  {
+    "$type": "schema_unsupported",
+    "feature": "patternProperties",
+    "detail": "Strict constrained decoding rejects patternProperties at $.properties."
+  },
+  {
+    "vendorErrorCode": "experimental_quota_hold",
+    "retryable": false,
+    "details": null
+  }
+]

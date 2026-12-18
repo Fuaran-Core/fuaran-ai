@@ -1,0 +1,62 @@
+[
+  {
+    "provider": {
+      "$type": "anthropic"
+    },
+    "modelId": "claude-sonnet-4-6",
+    "apiSurface": {
+      "$type": "anthropic_messages"
+    },
+    "contextWindowTokens": 200000,
+    "maxOutputTokens": 64000,
+    "inputModalities": [
+      "text",
+      "image",
+      "document",
+      "tool"
+    ],
+    "outputModalities": [
+      "text",
+      "tool",
+      "thinking"
+    ],
+    "supportsStreaming": true,
+    "supportsToolUse": true,
+    "supportsParallelToolCalls": true,
+    "supportsPromptCaching": true,
+    "supportsThinking": true,
+    "supportsEffort": true,
+    "structuredOutput": {
+      "$type": "strict_json_schema"
+    }
+  },
+  {
+    "provider": {
+      "vendorSlug": "experimental-host",
+      "region": null
+    },
+    "modelId": "exp-model-1",
+    "apiSurface": {
+      "protocol": "custom_json_rpc_v2"
+    },
+    "contextWindowTokens": 65536,
+    "maxOutputTokens": 8192,
+    "inputModalities": [
+      "text",
+      "hologram"
+    ],
+    "outputModalities": [
+      "text"
+    ],
+    "supportsStreaming": true,
+    "supportsToolUse": false,
+    "supportsParallelToolCalls": false,
+    "supportsPromptCaching": false,
+    "supportsThinking": false,
+    "supportsEffort": false,
+    "structuredOutput": {
+      "mode": "experimental_cfg",
+      "maxRules": 256
+    }
+  }
+]

@@ -1,0 +1,11 @@
+[
+  {
+    "data": "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Internal reasoning step for weather lookup.\",\"thought\":true,\"thoughtSignature\":\"CgIYAhIMScrubbedGeminiStreamSig01==\"}]},\"index\":0}],\"modelVersion\":\"gemini-2.5-pro\"}"
+  },
+  {
+    "data": "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Looking up Edinburgh weather.\"}]},\"index\":0}],\"modelVersion\":\"gemini-2.5-pro\"}"
+  },
+  {
+    "data": "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup_weather\",\"args\":{\"city\":\"Edinburgh\"}}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":840,\"candidatesTokenCount\":48,\"totalTokenCount\":968,\"cachedContentTokenCount\":512,\"thoughtsTokenCount\":80},\"modelVersion\":\"gemini-2.5-pro\"}"
+  }
+]

@@ -1,0 +1,39 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "text": "The prompt asks for Edinburgh weather; I must call lookup_weather without leaking internal thought text into visible prose.",
+            "thought": true,
+            "thoughtSignature": "CgIYAhIMScrubbedGeminiThoughtSig01=="
+          },
+          {
+            "text": "Looking up the weather in Edinburgh."
+          },
+          {
+            "functionCall": {
+              "name": "lookup_weather",
+              "args": {
+                "city": "Edinburgh",
+                "units": "celsius"
+              }
+            },
+            "thoughtSignature": "CgIYAhIMScrubbedGeminiCallSig01=="
+          }
+        ]
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 840,
+    "candidatesTokenCount": 54,
+    "totalTokenCount": 990,
+    "cachedContentTokenCount": 512,
+    "thoughtsTokenCount": 96
+  },
+  "modelVersion": "gemini-2.5-pro"
+}

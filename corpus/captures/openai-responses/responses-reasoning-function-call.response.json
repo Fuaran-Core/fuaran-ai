@@ -1,0 +1,53 @@
+{
+  "id": "resp_ScrubbedOpenAIResponses01",
+  "object": "response",
+  "created_at": 1766080010,
+  "status": "completed",
+  "error": null,
+  "incomplete_details": null,
+  "model": "o3-2025-04-16",
+  "output": [
+    {
+      "id": "rs_ScrubbedReasoning01",
+      "type": "reasoning",
+      "summary": [
+        {
+          "type": "summary_text",
+          "text": "Evaluating tool call arguments for Edinburgh forecast."
+        }
+      ]
+    },
+    {
+      "id": "msg_ScrubbedResponsesMsg01",
+      "type": "message",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "Requesting weather reading for Edinburgh.",
+          "annotations": []
+        }
+      ]
+    },
+    {
+      "id": "fc_ScrubbedFunctionCall01",
+      "type": "function_call",
+      "status": "completed",
+      "call_id": "call_ScrubbedRespCall01",
+      "name": "lookup_weather",
+      "arguments": "{\"city\":\"Edinburgh\",\"units\":\"celsius\"}"
+    }
+  ],
+  "usage": {
+    "input_tokens": 1420,
+    "input_tokens_details": {
+      "cached_tokens": 1024
+    },
+    "output_tokens": 184,
+    "output_tokens_details": {
+      "reasoning_tokens": 128
+    },
+    "total_tokens": 1604
+  }
+}
