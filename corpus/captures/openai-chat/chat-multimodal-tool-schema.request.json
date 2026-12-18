@@ -1,0 +1,118 @@
+{
+  "model": "gpt-4o",
+  "messages": [
+    {
+      "role": "system",
+      "content": [
+        {
+          "type": "text",
+          "text": "You are a concise technical assistant. Answer strictly from supplied tool outputs."
+        },
+        {
+          "type": "text",
+          "text": "Role-projected catalogue schema: metrics=[latency_ms, error_rate]."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Inspect the attached chart image and query the service metrics."
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+          }
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "https://example.org/assets/diagram.webp"
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "id": "call_metrics_01",
+          "type": "function",
+          "function": {
+            "name": "query_metrics",
+            "arguments": "{\"service\":\"gateway\",\"windowMinutes\":60,\"cursor\":null,\"threshold\":412000.00}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_metrics_01",
+      "content": "{\"p95LatencyMs\":42.5,\"errorRate\":0.001,\"nextCursor\":null}"
+    },
+    {
+      "role": "user",
+      "content": "[governed_block: kind=table, facts=2, withheld=1]"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "query_metrics",
+        "description": "Query service latency and error metrics over a time window.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "string"
+            },
+            "windowMinutes": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "service",
+            "windowMinutes"
+          ],
+          "additionalProperties": false
+        },
+        "strict": true
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "max_completion_tokens": 4096,
+  "temperature": 0.2,
+  "reasoning_effort": "high",
+  "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+      "name": "MetricSummary",
+      "description": "Structured summary of service health.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "healthy": {
+            "type": "boolean"
+          },
+          "headline": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "healthy",
+          "headline"
+        ],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  "stop": [
+    "</answer>"
+  ]
+}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <PackageId>Fuaran.AI.Client</PackageId>
+    <Description>Fuaran.AI.Client — unified model and embeddings client over Fuaran.AI and Fuaran.Transport, with incremental UTF-8 SSE line framing, Retry-After preserving HTTP/body error classification, and cancellation propagation. Fable-clean.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="SseFraming.fs" />
+    <Compile Include="ErrorClassifier.fs" />
+    <Compile Include="ModelClient.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fuaran.AI/Fuaran.AI.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <PackageReference Include="Fuaran.Transport" />
+  </ItemGroup>
+</Project>

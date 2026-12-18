@@ -4,9 +4,9 @@ The version record of `Fuaran.AI`. Every packable package in this repository shi
 
 ## How a change moves the version
 
-The public surface is every public type, union case, record field, and module function of `Fuaran.AI`, together with the canonical wire format documented in `spec/fuaran-ai.md` and `spec/idl.json`.
+The public surface is every public type, union case, record field, and module function of `Fuaran.AI` and `Fuaran.AI.Client`, together with the canonical wire format documented in `spec/fuaran-ai.md` and `spec/idl.json`.
 
-- **A new case on a closed union** (`StreamEvent`, `ModelOverrideOutcome`) or **a new field on a public record** (`Message`, `ToolDefinition`, `Usage`, `CallOptions`, `CallRequest`, `CallResponse`, `ModelCapabilities`, `EmbeddingVersion`, `EmbeddingRequest`, `EmbeddingVector`, `EmbeddingResponse`) breaks exhaustive matches or record construction and is breaking (moving the minor version while on `0.x`, and the major version from `1.0.0`).
+- **A new case on a closed union** (`StreamEvent`, `ModelOverrideOutcome`, `StreamTransportMode`) or **a new field on a public record** (`Message`, `ToolDefinition`, `Usage`, `CallOptions`, `CallRequest`, `CallResponse`, `ModelCapabilities`, `EmbeddingVersion`, `EmbeddingRequest`, `EmbeddingVector`, `EmbeddingResponse`, `ClientConfig`) or **a new member on a public interface** (`IModelClient`, `IEmbeddingsClient`) breaks exhaustive matches, record construction, or implementations and is breaking (moving the minor version while on `0.x`, and the major version from `1.0.0`).
 - **Unions carrying `Unknown`** (`ContentBlock`, `ImageSource`, `ToolResultContent`, `MessageRole`, `ReasoningSplitSource`, `StopReason`, `EffortLevel`, `ThinkingMode`, `CacheScope`, `CacheTarget`, `ToolChoice`, `OutputConstraint`, `ProviderError`, `ProviderFamily`, `ApiSurface`, `Modality`, `StructuredOutputSupport`) preserve unrecognised wire payloads losslessly at runtime; adding a new F# union case still widens the F# match surface and follows the same version move rule.
 - **A new module function or static catalogue entry** beside existing ones, without changing existing signatures or wire bytes, is additive.
 - **A correction** that brings an implementation to its documented contract without moving any public signature is a patch.
@@ -21,7 +21,11 @@ A draft: not yet tagged or published. The initial foundation cut. It holds:
 - **Outcomes and error taxonomy** (`Fuaran.AI`): `ReasoningSplitSource`, `Usage` (`InputTokens`, `OutputTokens`, `CacheReadTokens`, `CacheCreationTokens`, `ReasoningTokens`, `ReasoningSource`), `StopReason` (`Unknown of string`), `RetryAfter`, and `ProviderError` (carrying `RetryAfter` on rate-limit and transient-server refusals, plus `Unknown of JDoc`).
 - **Call options, requests, and responses** (`Fuaran.AI`): `EffortLevel`, `ThinkingMode`, `CacheScope` (including `RoleProjected`), `CacheTarget`, `CacheHint`, `ToolChoice`, `OutputConstraint` (`JsonObject`, `JsonSchema`, `Grammar`, `Unknown`), `CallOptions`, `ModelOverrideOutcome`, `CallRequest`, and `CallResponse`.
 - **Static model capabilities** (`Fuaran.AI`): `ProviderFamily`, `ApiSurface`, `Modality`, `StructuredOutputSupport`, `ModelCapabilities`, and `ModelCatalogue` (static public vendor facts only).
-- **Streaming and embeddings** (`Fuaran.AI`): closed 7-case `StreamEvent` (`TextDelta`, `ToolUseStart`, `ToolInputDelta`, `ThinkingDelta`, `UsageDelta`, `MessageStop`, `StreamError`), `EventFrame`, `EmbeddingVersion` (with canonical fingerprint), `EmbeddingRequest`, `EmbeddingVector`, and `EmbeddingResponse`.
+- **Streaming and embeddings** (`Fuaran.AI`): closed 7-case `StreamEvent` (`TextDelta`, `ToolUseStart`, `ToolInputDelta`, `ThinkingDelta`, `UsageDelta`, `MessageStop`, `StreamError`), `EventFrame`, `StreamAccumulator` (pure immutable stream-to-response assembly), `EmbeddingVersion` (with canonical fingerprint), `EmbeddingRequest`, `EmbeddingVector`, and `EmbeddingResponse`.
+- **Pure vendor wire and SSE streaming reducers** (`Fuaran.AI`): `Anthropic` (`/v1/messages`), `OpenAIChat` (`/v1/chat/completions`, OpenAI-compatible origins, and `/v1/embeddings`), `OpenAIResponses` (`/v1/responses`), and `Gemini` (`generateContent`, `streamGenerateContent?alt=sse`, and `batchEmbedContents`).
+- **Transport client, UTF-8 SSE framing, and `Retry-After` classification** (`Fuaran.AI.Client`): `SseFramerState`, `SseByteFramerState`, `SseFraming`, `ErrorClassifier`, `StreamTransportMode`, `ClientConfig`, `IModelClient`, `ModelClient`, `IEmbeddingsClient`, and `EmbeddingsClient` over `Fuaran.Transport`.
 - **Lossless `JDoc` codecs and checked `Fuaran.Core.Idl` contract** (`Fuaran.AI.Codec`, `Fuaran.AI.ContractIdl`, `spec/idl.json`, `spec/fuaran-ai.md`) and two-layer conformance corpus (`corpus/golden/`, `corpus/captures/`).
 
-Dependencies: `FSharp.Core` `10.1.300`, `Fuaran.Core.Wire` `0.48.0`, and `Fuaran.Core.Idl` `0.48.0`.
+Dependencies:
+- `Fuaran.AI`: `FSharp.Core` `10.1.300`, `Fuaran.Core.Wire` `0.48.0`, and `Fuaran.Core.Idl` `0.48.0`.
+- `Fuaran.AI.Client`: `FSharp.Core` `10.1.300`, `Fuaran.AI` `0.1.0`, and `Fuaran.Transport` `0.2.1`.

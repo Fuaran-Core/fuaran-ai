@@ -10,6 +10,7 @@ open System.IO.Compression
 open System.Xml.Linq
 open Microsoft.FSharp.Reflection
 open Fuaran.AI
+open Fuaran.AI.Client
 open Fuaran.AI.Tests.Check
 
 let private attribute (name: string) (element: XElement) : string =
@@ -108,4 +109,43 @@ let cases: Case list = [
             expect
                 (sprintf "ModelCapabilities property '%s' must not be a function or callback" prop.Name)
                 (not (FSharpType.IsFunction prop.PropertyType)))
+
+    case "Fuaran.AI.Client.nupkg depends only on FSharp.Core, Fuaran.AI, and Fuaran.Transport" (fun expect ->
+        let expectedDeps = Set.ofList [ "FSharp.Core"; "Fuaran.AI"; "Fuaran.Transport" ]
+
+        let actualDeps = dependencyIds "Fuaran.AI.Client"
+        equal expect "Fuaran.AI.Client nuspec dependency ceiling" expectedDeps actualDeps)
+
+    case "Fuaran.AI.Client.nupkg ships Fable project and every compiled F# source file under fable/" (fun expect ->
+        use zip = ZipFile.OpenRead(nupkgPath "Fuaran.AI.Client")
+        let entryNames = zip.Entries |> Seq.map _.FullName |> Set.ofSeq
+
+        expect "fable/Fuaran.AI.Client.fsproj is packed" (Set.contains "fable/Fuaran.AI.Client.fsproj" entryNames)
+
+        let fsproj =
+            XDocument.Load(
+                Path.Combine(Host.rootDir.Value.FullName, "src", "Fuaran.AI.Client", "Fuaran.AI.Client.fsproj")
+            )
+
+        let compiledFiles =
+            fsproj.Descendants(XName.Get "Compile")
+            |> Seq.map (attribute "Include")
+            |> List.ofSeq
+
+        expect "Fuaran.AI.Client.fsproj compiles F# sources" (not compiledFiles.IsEmpty)
+
+        for file in compiledFiles do
+            let normalized = "fable/" + file.Replace('\\', '/')
+            expect (sprintf "client nupkg contains %s" normalized) (Set.contains normalized entryNames))
+
+    case
+        "CLR reflection locks ClientConfig record fields to pure endpoint and transport configuration only"
+        (fun expect ->
+            for prop in FSharpType.GetRecordFields typeof<ClientConfig> do
+                let lower = prop.Name.ToLowerInvariant()
+
+                for banned in BoundaryTests.bannedPolicyTerms do
+                    expect
+                        (sprintf "ClientConfig property '%s' must not carry routing/policy term '%s'" prop.Name banned)
+                        (not (lower.Contains banned)))
 ]

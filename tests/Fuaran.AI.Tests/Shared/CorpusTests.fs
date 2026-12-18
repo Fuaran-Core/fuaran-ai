@@ -8,6 +8,7 @@ module Fuaran.AI.Tests.CorpusTests
 open Fuaran.Core
 open Fuaran.Core.Idl
 open Fuaran.AI
+open Fuaran.AI.Client
 open Fuaran.AI.Tests.Check
 
 type private GoldenEntry = {
@@ -215,5 +216,134 @@ let cases (host: RepoHost) : Case list = [
                             let frameReread =
                                 ok (entry.Id + " SSE frame reread") (JDoc.read Codec.defaultLimits frameWritten)
 
-                            equal expect (entry.Id + " SSE frame payload JDoc stability") frameDoc frameReread)
+                            equal expect (entry.Id + " SSE frame payload JDoc stability") frameDoc frameReread
+
+                match entry.Kind, entry.Surface with
+                | "vendor_response", "anthropic_messages" ->
+                    let resp = ok (entry.Id + " Anthropic.readResponse") (Anthropic.readResponse doc)
+                    expect (entry.Id + " non-empty Anthropic blocks") (not resp.Content.IsEmpty)
+                | "vendor_response", "openai_chat_completions" ->
+                    let resp = ok (entry.Id + " OpenAIChat.readResponse") (OpenAIChat.readResponse doc)
+                    expect (entry.Id + " non-empty OpenAI Chat blocks") (not resp.Content.IsEmpty)
+                | "vendor_response", "openai_responses" ->
+                    let resp =
+                        ok (entry.Id + " OpenAIResponses.readResponse") (OpenAIResponses.readResponse doc)
+
+                    expect (entry.Id + " non-empty OpenAI Responses blocks") (not resp.Content.IsEmpty)
+                | "vendor_response", "gemini_generate_content" ->
+                    let resp = ok (entry.Id + " Gemini.readResponse") (Gemini.readResponse doc)
+                    expect (entry.Id + " non-empty Gemini blocks") (not resp.Content.IsEmpty)
+                | "vendor_sse", "anthropic_messages" ->
+                    let frames =
+                        ok (entry.Id + " frames") ((JDocDecoder.list Codec.decodeEventFrame) doc)
+
+                    let finalState, events =
+                        ((Anthropic.initialStreamState, []), frames)
+                        ||> List.fold (fun (st, acc) f ->
+                            let st2, evs = Anthropic.stepStream st f
+                            st2, acc @ evs)
+
+                    let resp =
+                        StreamAccumulator.fold StreamAccumulator.initial events
+                        |> StreamAccumulator.toResponse (Anthropic.streamModel finalState) None
+                        |> ok (entry.Id + " Anthropic stream assembly")
+
+                    expect (entry.Id + " assembled Anthropic stream blocks") (not resp.Content.IsEmpty)
+                | "vendor_sse", "openai_chat_completions" ->
+                    let frames =
+                        ok (entry.Id + " frames") ((JDocDecoder.list Codec.decodeEventFrame) doc)
+
+                    let finalState, events =
+                        ((OpenAIChat.initialStreamState, []), frames)
+                        ||> List.fold (fun (st, acc) f ->
+                            let st2, evs = OpenAIChat.stepStream st f
+                            st2, acc @ evs)
+
+                    let resp =
+                        StreamAccumulator.fold StreamAccumulator.initial events
+                        |> StreamAccumulator.toResponse (OpenAIChat.streamModel finalState) None
+                        |> ok (entry.Id + " OpenAI Chat stream assembly")
+
+                    expect (entry.Id + " assembled OpenAI Chat stream blocks") (not resp.Content.IsEmpty)
+                | "vendor_sse", "openai_responses" ->
+                    let frames =
+                        ok (entry.Id + " frames") ((JDocDecoder.list Codec.decodeEventFrame) doc)
+
+                    let finalState, events =
+                        ((OpenAIResponses.initialStreamState, []), frames)
+                        ||> List.fold (fun (st, acc) f ->
+                            let st2, evs = OpenAIResponses.stepStream st f
+                            st2, acc @ evs)
+
+                    let resp =
+                        StreamAccumulator.fold StreamAccumulator.initial events
+                        |> StreamAccumulator.toResponse (OpenAIResponses.streamModel finalState) None
+                        |> ok (entry.Id + " OpenAI Responses stream assembly")
+
+                    expect (entry.Id + " assembled OpenAI Responses stream blocks") (not resp.Content.IsEmpty)
+                | "vendor_sse", "gemini_generate_content" ->
+                    let frames =
+                        ok (entry.Id + " frames") ((JDocDecoder.list Codec.decodeEventFrame) doc)
+
+                    let finalState, events =
+                        ((Gemini.initialStreamState, []), frames)
+                        ||> List.fold (fun (st, acc) f ->
+                            let st2, evs = Gemini.stepStream st f
+                            st2, acc @ evs)
+
+                    let resp =
+                        StreamAccumulator.fold StreamAccumulator.initial events
+                        |> StreamAccumulator.toResponse (Gemini.streamModel finalState) None
+                        |> ok (entry.Id + " Gemini stream assembly")
+
+                    expect (entry.Id + " assembled Gemini stream blocks") (not resp.Content.IsEmpty)
+                | "vendor_error", _ ->
+                    let status =
+                        ok (entry.Id + " status") (JDocDecoder.field "status" JDocDecoder.int doc)
+
+                    let headersDoc =
+                        ok (entry.Id + " headers") (JDocDecoder.field "headers" JDocDecoder.json doc)
+
+                    let headers =
+                        match headersDoc with
+                        | DObj pairs ->
+                            pairs
+                            |> List.choose (fun (k, v) ->
+                                match v with
+                                | DStr s -> Some(k, s)
+                                | _ -> None)
+                        | _ -> []
+
+                    let bodyDoc =
+                        ok (entry.Id + " body") (JDocDecoder.field "body" JDocDecoder.json doc)
+
+                    let bodyJson = ok (entry.Id + " body write") (JDoc.tryWrite bodyDoc)
+                    let classified = ErrorClassifier.classifyResponse status headers bodyJson
+                    expect (entry.Id + " vendor error capture is retryable") (ProviderError.isRetryable classified)
+
+                    expect
+                        (entry.Id + " vendor error capture preserves RetryAfter")
+                        (ProviderError.retryAfter classified).IsSome
+                | "vendor_embedding_response", "openai_embeddings" ->
+                    let emb =
+                        ok
+                            (entry.Id + " OpenAIChat.readEmbeddingResponse")
+                            (OpenAIChat.readEmbeddingResponse "openai" "text-embedding-3-small" doc)
+
+                    expect (entry.Id + " non-empty OpenAI embedding vectors") (not emb.Vectors.IsEmpty)
+                | "vendor_embedding_response", "gemini_embeddings" ->
+                    let emb =
+                        ok
+                            (entry.Id + " Gemini.readEmbeddingResponse")
+                            (Gemini.readEmbeddingResponse "gemini-embedding-001" doc)
+
+                    expect (entry.Id + " non-empty Gemini embedding vectors") (not emb.Vectors.IsEmpty)
+                | "vendor_request", _ ->
+                    match doc with
+                    | DObj fields -> expect (entry.Id + " vendor_request is non-empty object") (not fields.IsEmpty)
+                    | _ -> expect (entry.Id + " vendor_request must be JSON object") false
+                | otherKind, otherSurface ->
+                    expect
+                        (sprintf "unhandled capture kind '%s' on surface '%s' (%s)" otherKind otherSurface entry.Id)
+                        false)
 ]

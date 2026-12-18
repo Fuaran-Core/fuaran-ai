@@ -1,0 +1,34 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "executableCode": {
+              "language": "PYTHON",
+              "code": "print(6 * 7)"
+            }
+          },
+          {
+            "codeExecutionResult": {
+              "outcome": "OUTCOME_OK",
+              "output": "42\n"
+            }
+          },
+          {
+            "text": "The computed result is 42."
+          }
+        ]
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 64,
+    "candidatesTokenCount": 24,
+    "totalTokenCount": 88
+  },
+  "modelVersion": "gemini-2.5-flash"
+}

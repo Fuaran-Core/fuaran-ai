@@ -1,0 +1,25 @@
+{
+  "model": "gpt-4.1",
+  "instructions": "Emit expressions conforming strictly to the arithmetic grammar.",
+  "input": [
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Represent two plus three times four."
+        }
+      ]
+    }
+  ],
+  "tool_choice": "none",
+  "max_output_tokens": 256,
+  "text": {
+    "format": {
+      "type": "grammar",
+      "syntax": "ebnf",
+      "definition": "root ::= expr\nexpr ::= term (('+' | '-') term)*\nterm ::= [0-9]+ (('*' | '/') [0-9]+)*"
+    }
+  }
+}

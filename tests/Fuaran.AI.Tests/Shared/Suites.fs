@@ -10,4 +10,6 @@ let shared (host: RepoHost) : (string * Case list) list = [
     "Contract", ContractTests.cases
     "Boundary", BoundaryTests.cases
     "Corpus", CorpusTests.cases host
+    "VendorWire", VendorWireTests.cases host
+    "Client", ClientTests.cases host
 ]

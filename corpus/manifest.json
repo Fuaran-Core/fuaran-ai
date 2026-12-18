@@ -49,6 +49,13 @@
   ],
   "captures": [
     {
+      "id": "capture-anthropic-messages-cached-prefix-request",
+      "vendor": "anthropic",
+      "surface": "anthropic_messages",
+      "kind": "vendor_request",
+      "file": "captures/anthropic/messages-cached-prefix-and-schema.request.json"
+    },
+    {
       "id": "capture-anthropic-messages-thinking-tool-use",
       "vendor": "anthropic",
       "surface": "anthropic_messages",
@@ -70,6 +77,20 @@
       "file": "captures/anthropic/rate-limit-429.error.json"
     },
     {
+      "id": "capture-anthropic-overloaded-529",
+      "vendor": "anthropic",
+      "surface": "anthropic_messages",
+      "kind": "vendor_error",
+      "file": "captures/anthropic/overloaded-529.error.json"
+    },
+    {
+      "id": "capture-openai-chat-multimodal-tool-schema-request",
+      "vendor": "openai",
+      "surface": "openai_chat_completions",
+      "kind": "vendor_request",
+      "file": "captures/openai-chat/chat-multimodal-tool-schema.request.json"
+    },
+    {
       "id": "capture-openai-chat-tool-calls-cached",
       "vendor": "openai",
       "surface": "openai_chat_completions",
@@ -82,6 +103,13 @@
       "surface": "openai_chat_completions",
       "kind": "vendor_sse",
       "file": "captures/openai-chat/chat-stream.sse.json"
+    },
+    {
+      "id": "capture-openai-responses-reasoning-and-grammar-request",
+      "vendor": "openai",
+      "surface": "openai_responses",
+      "kind": "vendor_request",
+      "file": "captures/openai-responses/responses-reasoning-and-grammar.request.json"
     },
     {
       "id": "capture-openai-responses-reasoning-function-call",
@@ -98,6 +126,20 @@
       "file": "captures/openai-responses/responses-stream.sse.json"
     },
     {
+      "id": "capture-openai-embeddings-batch",
+      "vendor": "openai",
+      "surface": "openai_embeddings",
+      "kind": "vendor_embedding_response",
+      "file": "captures/openai-embeddings/embeddings-batch.response.json"
+    },
+    {
+      "id": "capture-gemini-failover-and-thought-sig-request",
+      "vendor": "google",
+      "surface": "gemini_generate_content",
+      "kind": "vendor_request",
+      "file": "captures/gemini/generate-content-failover-and-thought-sig.request.json"
+    },
+    {
       "id": "capture-gemini-generate-content-thought-and-function-call",
       "vendor": "google",
       "surface": "gemini_generate_content",
@@ -105,11 +147,25 @@
       "file": "captures/gemini/generate-content-thought-and-function-call.response.json"
     },
     {
+      "id": "capture-gemini-unknown-part-extension",
+      "vendor": "google",
+      "surface": "gemini_generate_content",
+      "kind": "vendor_response",
+      "file": "captures/gemini/unknown-part-extension.response.json"
+    },
+    {
       "id": "capture-gemini-stream-generate-content",
       "vendor": "google",
       "surface": "gemini_generate_content",
       "kind": "vendor_sse",
       "file": "captures/gemini/stream-generate-content.sse.json"
+    },
+    {
+      "id": "capture-gemini-batch-embed-contents",
+      "vendor": "google",
+      "surface": "gemini_embeddings",
+      "kind": "vendor_embedding_response",
+      "file": "captures/gemini/batch-embed-contents.response.json"
     }
   ]
 }

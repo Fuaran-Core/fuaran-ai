@@ -10,6 +10,8 @@
     <Compile Include="Shared/ContractTests.fs" />
     <Compile Include="Shared/BoundaryTests.fs" />
     <Compile Include="Shared/CorpusTests.fs" />
+    <Compile Include="Shared/VendorWireTests.fs" />
+    <Compile Include="Shared/ClientTests.fs" />
     <Compile Include="Shared/Suites.fs" />
     <Compile Include="Host.fs" />
     <Compile Include="PackageTests.fs" />
@@ -17,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Fuaran.AI/Fuaran.AI.fsproj" />
+    <ProjectReference Include="../../src/Fuaran.AI.Client/Fuaran.AI.Client.fsproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FSharp.Core" />

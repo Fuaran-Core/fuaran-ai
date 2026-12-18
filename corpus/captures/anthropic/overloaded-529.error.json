@@ -1,0 +1,14 @@
+{
+  "status": 529,
+  "headers": {
+    "retry-after": "5",
+    "request-id": "req_01ScrubbedOverloaded529"
+  },
+  "body": {
+    "type": "error",
+    "error": {
+      "type": "overloaded_error",
+      "message": "Anthropic upstream capacity is temporarily overloaded."
+    }
+  }
+}

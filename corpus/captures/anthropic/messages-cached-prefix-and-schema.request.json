@@ -1,0 +1,150 @@
+{
+  "model": "claude-sonnet-4-6",
+  "max_tokens": 4096,
+  "system": [
+    {
+      "type": "text",
+      "text": "You are a concise technical assistant. Answer strictly from supplied tool outputs.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    },
+    {
+      "type": "text",
+      "text": "Role-projected catalogue schema: metrics=[latency_ms, error_rate].",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Inspect the attached chart image and query the service metrics."
+        },
+        {
+          "type": "image",
+          "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+          }
+        },
+        {
+          "type": "image",
+          "source": {
+            "type": "url",
+            "url": "https://example.org/assets/diagram.webp"
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "I should call query_metrics for the past hour first.",
+          "signature": "sig_opaque_turn1_v1"
+        },
+        {
+          "type": "redacted_thinking",
+          "data": "redacted_opaque_blob_turn1"
+        },
+        {
+          "type": "tool_use",
+          "id": "call_metrics_01",
+          "name": "query_metrics",
+          "input": {
+            "service": "gateway",
+            "windowMinutes": 60,
+            "cursor": null,
+            "threshold": 412000.00
+          },
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_metrics_01",
+          "content": "{\"p95LatencyMs\":42.5,\"errorRate\":0.001,\"nextCursor\":null}"
+        },
+        {
+          "type": "text",
+          "text": "[governed_block: kind=table, facts=2, withheld=1]"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "query_metrics",
+      "description": "Query service latency and error metrics over a time window.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "windowMinutes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "windowMinutes"
+        ],
+        "additionalProperties": false
+      },
+      "strict": true,
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "tool_choice": {
+    "type": "auto"
+  },
+  "temperature": 0.2,
+  "thinking": {
+    "type": "enabled",
+    "budget_tokens": 2048
+  },
+  "output_config": {
+    "effort": "high",
+    "format": {
+      "type": "json_schema",
+      "name": "MetricSummary",
+      "description": "Structured summary of service health.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "healthy": {
+            "type": "boolean"
+          },
+          "headline": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "healthy",
+          "headline"
+        ],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  "stop_sequences": [
+    "</answer>"
+  ]
+}

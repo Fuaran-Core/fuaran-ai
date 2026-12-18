@@ -1,0 +1,95 @@
+{
+  "systemInstruction": {
+    "parts": [
+      {
+        "text": "You are a weather assistant."
+      }
+    ]
+  },
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "Check Edinburgh weather."
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "text": "Planning weather lookup.",
+          "thought": true,
+          "thoughtSignature": "CgIYAhIMScrubbedGeminiThoughtSig01=="
+        },
+        {
+          "functionCall": {
+            "name": "lookup_weather",
+            "args": {
+              "city": "Edinburgh"
+            }
+          },
+          "thoughtSignature": "CgIYAhIMScrubbedGeminiCallSig01=="
+        },
+        {
+          "functionCall": {
+            "name": "lookup_tides",
+            "args": {
+              "port": "Leith"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "functionResponse": {
+            "name": "lookup_weather",
+            "response": {
+              "tempC": 14
+            }
+          }
+        },
+        {
+          "functionResponse": {
+            "name": "lookup_tides",
+            "response": {
+              "output": "High tide 16:40 UTC"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "functionDeclarations": [
+        {
+          "name": "lookup_weather",
+          "description": "Fetch weather observations.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "city"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "generationConfig": {
+    "maxOutputTokens": 1024,
+    "thinkingConfig": {
+      "thinkingBudget": 1024,
+      "includeThoughts": true
+    }
+  }
+}

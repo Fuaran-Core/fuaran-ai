@@ -1,0 +1,587 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Diametrical Ltd
+
+namespace Fuaran.AI
+
+open System
+open Fuaran.Core
+open Fuaran.AI.AiWireHelpers
+
+/// Pure, immutable wire and SSE streaming mappings for the OpenAI Responses API (`POST /v1/responses`).
+[<RequireQualifiedAccess>]
+module OpenAIResponses =
+
+    [<Literal>]
+    let DefaultBaseUrl = "https://api.openai.com"
+
+    [<Literal>]
+    let ResponsesPath = "/v1/responses"
+
+    /// Resolve the Responses API endpoint URL against a configurable `baseUrl`.
+    let responsesUrl (baseUrl: string) : string =
+        joinV1Url DefaultBaseUrl baseUrl ResponsesPath
+
+    let private encodeInputImage (source: ImageSource) : JDoc =
+        match source with
+        | ImageSource.Url(_, url) -> DObj [ "type", DStr "input_image"; "image_url", DStr url ]
+        | ImageSource.Base64(mediaType, data) ->
+            let dataUrl = sprintf "data:%s;base64,%s" mediaType data
+            DObj [ "type", DStr "input_image"; "image_url", DStr dataUrl ]
+        | ImageSource.Unknown raw -> raw
+
+    let private encodeUserContentPart (block: ContentBlock) : JDoc option =
+        match block with
+        | ContentBlock.Text text -> Some(DObj [ "type", DStr "input_text"; "text", DStr text ])
+        | ContentBlock.Image source -> Some(encodeInputImage source)
+        | ContentBlock.GovernedBlock(summary, _payload, provenance) ->
+            Some(DObj [ "type", DStr "input_text"; "text", DStr(governedSafeText summary provenance) ])
+        | _ -> None
+
+    let private encodeInstructions (systemBlocks: ContentBlock list) : string option =
+        let texts =
+            systemBlocks
+            |> List.choose (function
+                | ContentBlock.Text t when not (String.IsNullOrWhiteSpace t) -> Some t
+                | ContentBlock.GovernedBlock(summary, _payload, provenance) -> Some(governedSafeText summary provenance)
+                | _ -> None)
+
+        if texts.IsEmpty then
+            None
+        else
+            Some(String.concat "\n\n" texts)
+
+    let private encodeUserItems (roleWire: string) (blocks: ContentBlock list) : JDoc list =
+        let items = ResizeArray<JDoc>()
+        let pendingParts = ResizeArray<JDoc>()
+
+        let flushPending () =
+            if pendingParts.Count > 0 then
+                let content = List.ofSeq pendingParts
+                pendingParts.Clear()
+                items.Add(DObj [ "type", DStr "message"; "role", DStr roleWire; "content", DArr content ])
+
+        for block in blocks do
+            match block with
+            | ContentBlock.ToolResult(toolUseId, _, content, _) ->
+                flushPending ()
+
+                items.Add(
+                    DObj [
+                        "type", DStr "function_call_output"
+                        "call_id", DStr toolUseId
+                        "output", DStr(toolResultText content)
+                    ]
+                )
+            | ContentBlock.Unknown raw ->
+                flushPending ()
+                items.Add raw
+            | other ->
+                match encodeUserContentPart other with
+                | Some part -> pendingParts.Add part
+                | None -> ()
+
+        flushPending ()
+        List.ofSeq items
+
+    let private encodeAssistantItems (blocks: ContentBlock list) : JDoc list =
+        let items = ResizeArray<JDoc>()
+        let pendingTextParts = ResizeArray<JDoc>()
+
+        let flushText () =
+            if pendingTextParts.Count > 0 then
+                let parts = List.ofSeq pendingTextParts
+                pendingTextParts.Clear()
+                items.Add(DObj [ "type", DStr "message"; "role", DStr "assistant"; "content", DArr parts ])
+
+        for block in blocks do
+            match block with
+            | ContentBlock.Text text -> pendingTextParts.Add(DObj [ "type", DStr "output_text"; "text", DStr text ])
+            | ContentBlock.GovernedBlock(summary, _payload, provenance) ->
+                pendingTextParts.Add(
+                    DObj [
+                        "type", DStr "output_text"
+                        "text", DStr(governedSafeText summary provenance)
+                    ]
+                )
+            | ContentBlock.Thinking(text, sigOpt) ->
+                flushText ()
+
+                let summaryArr =
+                    if String.IsNullOrEmpty text then
+                        []
+                    else
+                        [ DObj [ "type", DStr "summary_text"; "text", DStr text ] ]
+
+                items.Add(
+                    DObj(
+                        [ "type", DStr "reasoning"; "summary", DArr summaryArr ]
+                        @ optField "encrypted_content" DStr sigOpt
+                    )
+                )
+            | ContentBlock.RedactedThinking data ->
+                flushText ()
+
+                items.Add(DObj [ "type", DStr "reasoning"; "summary", DArr []; "encrypted_content", DStr data ])
+            | ContentBlock.ToolUse(id, name, input) ->
+                flushText ()
+
+                items.Add(
+                    DObj [
+                        "type", DStr "function_call"
+                        "call_id", DStr id
+                        "name", DStr name
+                        "arguments", DStr(writeCompact input)
+                    ]
+                )
+            | ContentBlock.Unknown raw ->
+                flushText ()
+                items.Add raw
+            | ContentBlock.Image _
+            | ContentBlock.ToolResult _ -> ()
+
+        flushText ()
+        List.ofSeq items
+
+    let private encodeMessageItems (msg: Message) : JDoc list =
+        match msg.Role with
+        | MessageRole.Assistant -> encodeAssistantItems msg.Content
+        | MessageRole.User -> encodeUserItems "user" msg.Content
+        | MessageRole.Unknown other -> encodeUserItems other msg.Content
+
+    let private encodeToolDefinition (tool: ToolDefinition) : JDoc =
+        DObj(
+            [
+                "type", DStr "function"
+                "name", DStr tool.Name
+                "description", DStr tool.Description
+                "parameters", tool.InputSchema
+            ]
+            @ optField "strict" DBool tool.Strict
+        )
+
+    let private encodeToolChoice (choice: ToolChoice) : JDoc =
+        match choice with
+        | ToolChoice.Auto -> DStr "auto"
+        | ToolChoice.Any -> DStr "required"
+        | ToolChoice.None -> DStr "none"
+        | ToolChoice.Specific toolName -> DObj [ "type", DStr "function"; "name", DStr toolName ]
+        | ToolChoice.Unknown raw -> raw
+
+    let private encodeTextFormat (constraintSpec: OutputConstraint) : JDoc =
+        let formatDoc =
+            match constraintSpec with
+            | OutputConstraint.JsonObject -> DObj [ "type", DStr "json_object" ]
+            | OutputConstraint.JsonSchema(name, descOpt, schema, strict) ->
+                DObj(
+                    [ "type", DStr "json_schema"; "name", DStr name ]
+                    @ optField "description" DStr descOpt
+                    @ [ "schema", schema; "strict", DBool strict ]
+                )
+            | OutputConstraint.Grammar(syntax, definition) ->
+                DObj [ "type", DStr "grammar"; "syntax", DStr syntax; "definition", DStr definition ]
+            | OutputConstraint.Unknown raw -> raw
+
+        DObj [ "format", formatDoc ]
+
+    let private encodeReasoningConfig
+        (effortOpt: EffortLevel option)
+        (thinkingOpt: ThinkingMode option)
+        : Result<JDoc option, ProviderError> =
+        match thinkingOpt with
+        | Some(ThinkingMode.Budgeted budget) when budget <= 0 ->
+            Error(
+                ProviderError.Configuration(
+                    sprintf "OpenAI Responses ThinkingMode.Budgeted requires a positive budget (got %d)." budget
+                )
+            )
+        | Some(ThinkingMode.Unknown raw) -> Ok(Some raw)
+        | _ ->
+            let effortField =
+                match effortOpt with
+                | Some e -> [ "effort", DStr(EffortLevel.toWire e) ]
+                | None -> []
+
+            let summaryField =
+                match thinkingOpt with
+                | Some ThinkingMode.Adaptive
+                | Some(ThinkingMode.Budgeted _) -> [ "summary", DStr "auto" ]
+                | Some ThinkingMode.Disabled -> []
+                | Some(ThinkingMode.Unknown _)
+                | None -> []
+
+            let combined = effortField @ summaryField
+
+            if combined.IsEmpty then
+                Ok None
+            else
+                Ok(Some(DObj combined))
+
+    /// Build an OpenAI `/v1/responses` request payload with an optional fallback `defaultModel` and `stream` toggle.
+    let buildRequestWith
+        (defaultModel: string option)
+        (stream: bool)
+        (request: CallRequest)
+        : Result<JDoc, ProviderError> =
+        match resolveModel defaultModel request.Options with
+        | Error err -> Error err
+        | Ok model ->
+            match request.Options.MaxTokens with
+            | Some maxTok when maxTok <= 0 ->
+                Error(
+                    ProviderError.Configuration(
+                        sprintf "OpenAI Responses max_output_tokens must be positive (got %d)." maxTok
+                    )
+                )
+            | _ ->
+                match encodeReasoningConfig request.Options.Effort request.Options.Thinking with
+                | Error err -> Error err
+                | Ok reasoningOpt ->
+                    let instructionsOpt = encodeInstructions request.System
+                    let inputItems = request.Messages |> List.collect encodeMessageItems
+
+                    let toolsField =
+                        if request.Tools.IsEmpty then
+                            []
+                        else
+                            [ "tools", DArr(request.Tools |> List.map encodeToolDefinition) ]
+
+                    let streamField = if stream then [ "stream", DBool true ] else []
+
+                    Ok(
+                        DObj(
+                            [ "model", DStr model ]
+                            @ optField "instructions" DStr instructionsOpt
+                            @ [ "input", DArr inputItems ]
+                            @ toolsField
+                            @ optField "tool_choice" encodeToolChoice request.Options.ToolChoice
+                            @ optField "max_output_tokens" encodeInt request.Options.MaxTokens
+                            @ optField "temperature" encodeFloat request.Options.Temperature
+                            @ optField "reasoning" id reasoningOpt
+                            @ optField "text" encodeTextFormat request.Options.ResponseSchema
+                            @ streamField
+                        )
+                    )
+
+    /// Build a non-streaming OpenAI `/v1/responses` request payload.
+    let buildRequest (request: CallRequest) : Result<JDoc, ProviderError> = buildRequestWith None false request
+
+    /// Build a streaming OpenAI `/v1/responses` request payload (`"stream": true`).
+    let buildStreamRequest (request: CallRequest) : Result<JDoc, ProviderError> = buildRequestWith None true request
+
+    let private parseUsage (usageDoc: JDoc) : Usage option =
+        match tryInt "input_tokens" usageDoc, tryInt "output_tokens" usageDoc with
+        | Some inputTokens, Some outputTokens ->
+            let cachedOpt =
+                tryField "input_tokens_details" usageDoc |> Option.bind (tryInt "cached_tokens")
+
+            let reasoningOpt =
+                tryField "output_tokens_details" usageDoc
+                |> Option.bind (tryInt "reasoning_tokens")
+
+            let uncachedInput = max 0 (inputTokens - Option.defaultValue 0 cachedOpt)
+
+            let baseUsage =
+                Usage.create uncachedInput outputTokens |> Usage.withCache cachedOpt None
+
+            match reasoningOpt with
+            | Some r -> Some(Usage.withReasoning ReasoningSplitSource.ProviderDetail r baseUsage)
+            | None -> Some baseUsage
+        | _ -> None
+
+    let private mapResponseStatus (hasToolUse: bool) (doc: JDoc) : StopReason =
+        if hasToolUse then
+            StopReason.ToolUse
+        else
+            match tryStr "status" doc with
+            | Some "completed"
+            | None -> StopReason.EndTurn
+            | Some "incomplete" ->
+                match tryField "incomplete_details" doc |> Option.bind (tryStr "reason") with
+                | Some "max_output_tokens" -> StopReason.MaxTokens
+                | Some "content_filter" -> StopReason.ContentFilter
+                | Some other -> StopReason.Unknown other
+                | None -> StopReason.Unknown "incomplete"
+            | Some other -> StopReason.Unknown other
+
+    let private parseOutputItem (itemDoc: JDoc) : Result<ContentBlock list, ProviderError> =
+        match tryStr "type" itemDoc with
+        | Some "reasoning" ->
+            let summaryText =
+                tryField "summary" itemDoc
+                |> Option.bind asArray
+                |> Option.defaultValue []
+                |> List.choose (fun part ->
+                    match tryStr "type" part with
+                    | Some "summary_text" -> tryStr "text" part
+                    | _ -> None)
+                |> String.concat ""
+
+            let sigOpt = tryStr "encrypted_content" itemDoc
+
+            if summaryText = "" && sigOpt.IsNone then
+                Ok []
+            else
+                Ok [ ContentBlock.Thinking(summaryText, sigOpt) ]
+
+        | Some "message" ->
+            let parts =
+                tryField "content" itemDoc |> Option.bind asArray |> Option.defaultValue []
+
+            let blocks =
+                parts
+                |> List.map (fun part ->
+                    match tryStr "type" part with
+                    | Some "output_text" ->
+                        match tryStr "text" part with
+                        | Some text -> ContentBlock.Text text
+                        | None -> ContentBlock.Unknown part
+                    | Some "refusal" ->
+                        match tryStr "refusal" part |> Option.orElseWith (fun () -> tryStr "text" part) with
+                        | Some refusal -> ContentBlock.Text refusal
+                        | None -> ContentBlock.Unknown part
+                    | _ -> ContentBlock.Unknown part)
+
+            Ok blocks
+
+        | Some "function_call" ->
+            let callIdOpt =
+                tryStr "call_id" itemDoc |> Option.orElseWith (fun () -> tryStr "id" itemDoc)
+
+            match callIdOpt, tryStr "name" itemDoc with
+            | Some callId, Some name ->
+                let rawArgs = tryStr "arguments" itemDoc |> Option.defaultValue "{}"
+
+                let argsResult =
+                    if String.IsNullOrWhiteSpace rawArgs then
+                        Ok(DObj [])
+                    else
+                        readDoc (sprintf "OpenAI Responses function_call '%s' arguments" name) rawArgs
+
+                match argsResult with
+                | Ok argsDoc -> Ok [ ContentBlock.ToolUse(callId, name, argsDoc) ]
+                | Error err -> Error err
+            | _ ->
+                Error(
+                    ProviderError.MalformedResponse
+                        "OpenAI Responses function_call item is missing required 'call_id' or 'name'."
+                )
+
+        | _ -> Ok [ ContentBlock.Unknown itemDoc ]
+
+    let private classifyResponsesError (errObj: JDoc) : ProviderError =
+        let code =
+            tryStr "code" errObj |> Option.orElseWith (fun () -> tryStr "type" errObj)
+
+        let msg =
+            tryStr "message" errObj
+            |> Option.defaultValue "OpenAI Responses API reported an error."
+
+        match code with
+        | Some "rate_limit_exceeded" -> ProviderError.RateLimited(Some 429, None, msg)
+        | Some "server_error" -> ProviderError.TransientServer(500, None, msg)
+        | _ -> ProviderError.PermanentClient(400, msg)
+
+    /// Parse a non-streaming OpenAI `/v1/responses` JSON response document into a `CallResponse`.
+    let readResponse (doc: JDoc) : Result<CallResponse, ProviderError> =
+        match doc with
+        | DObj _ ->
+            match tryField "error" doc with
+            | Some errObj when errObj <> DNull -> Error(classifyResponsesError errObj)
+            | _ ->
+                if tryStr "status" doc = Some "failed" then
+                    Error(ProviderError.PermanentClient(400, "OpenAI Responses execution status was 'failed'."))
+                else
+                    match tryField "output" doc |> Option.bind asArray with
+                    | None ->
+                        Error(
+                            ProviderError.MalformedResponse "OpenAI Responses payload is missing array field 'output'."
+                        )
+                    | Some rawItems ->
+                        match mapResultList parseOutputItem rawItems with
+                        | Error err -> Error err
+                        | Ok blockLists ->
+                            let blocks = List.concat blockLists
+
+                            let hasToolUse =
+                                blocks
+                                |> List.exists (function
+                                    | ContentBlock.ToolUse _ -> true
+                                    | _ -> false)
+
+                            let stopReason = mapResponseStatus hasToolUse doc
+                            let usage = tryField "usage" doc |> Option.bind parseUsage
+
+                            Ok {
+                                Model = tryStr "model" doc
+                                Content = blocks
+                                StopReason = stopReason
+                                Usage = usage
+                                ModelOutcome = None
+                            }
+        | _ -> Error(ProviderError.MalformedResponse "OpenAI Responses root must be a JSON object.")
+
+    /// Parse a non-streaming OpenAI `/v1/responses` JSON text body into a `CallResponse`.
+    let readResponseJson (json: string) : Result<CallResponse, ProviderError> =
+        readDoc "OpenAI Responses payload" json |> Result.bind readResponse
+
+    /// Immutable state threaded across OpenAI Responses API SSE frames.
+    type StreamState = private {
+        Model: string option
+        HasToolUse: bool
+        Stopped: bool
+    }
+
+    /// Initial immutable state before the first OpenAI Responses SSE frame.
+    let initialStreamState: StreamState = {
+        Model = None
+        HasToolUse = false
+        Stopped = false
+    }
+
+    /// Model identifier captured from OpenAI Responses SSE events, when received.
+    let streamModel (state: StreamState) : string option = state.Model
+
+    /// Pure single-frame SSE transition for OpenAI Responses API streams.
+    let stepStream (state: StreamState) (frame: EventFrame) : StreamState * StreamEvent list =
+        let rawData = frame.Data.Trim()
+
+        if String.IsNullOrEmpty rawData then
+            state, []
+        elif rawData = "[DONE]" then
+            if state.Stopped then
+                state, []
+            else
+                let reason =
+                    if state.HasToolUse then
+                        StopReason.ToolUse
+                    else
+                        StopReason.EndTurn
+
+                { state with Stopped = true }, [ StreamEvent.MessageStop reason ]
+        else
+            match readDoc "OpenAI Responses SSE frame" rawData with
+            | Error err -> state, [ StreamEvent.StreamError err ]
+            | Ok doc ->
+                let eventType =
+                    match frame.Event with
+                    | Some e when not (String.IsNullOrWhiteSpace e) && e <> "message" -> Some(e.Trim())
+                    | _ -> tryStr "type" doc
+
+                match eventType with
+                | Some "response.created"
+                | Some "response.in_progress" ->
+                    let modelOpt =
+                        tryField "response" doc
+                        |> Option.bind (tryStr "model")
+                        |> Option.orElse state.Model
+
+                    { state with Model = modelOpt }, []
+
+                | Some "response.reasoning_summary_text.delta"
+                | Some "response.reasoning_text.delta" ->
+                    let outIdx = tryInt "output_index" doc |> Option.defaultValue 0
+                    let delta = tryStr "delta" doc |> Option.defaultValue ""
+
+                    if delta = "" then
+                        state, []
+                    else
+                        state, [ StreamEvent.ThinkingDelta(outIdx, delta, None) ]
+
+                | Some "response.output_text.delta"
+                | Some "response.refusal.delta" ->
+                    let outIdx = tryInt "output_index" doc |> Option.defaultValue 0
+                    let delta = tryStr "delta" doc |> Option.defaultValue ""
+
+                    if delta = "" then
+                        state, []
+                    else
+                        state, [ StreamEvent.TextDelta(outIdx, delta) ]
+
+                | Some "response.output_item.added" ->
+                    let outIdx = tryInt "output_index" doc |> Option.defaultValue 0
+
+                    match tryField "item" doc with
+                    | None -> state, []
+                    | Some item ->
+                        match tryStr "type" item with
+                        | Some "function_call" ->
+                            let callId =
+                                tryStr "call_id" item
+                                |> Option.orElseWith (fun () -> tryStr "id" item)
+                                |> Option.defaultValue ""
+
+                            let name = tryStr "name" item |> Option.defaultValue ""
+                            let rawArgs = tryStr "arguments" item |> Option.defaultValue ""
+                            let startEvt = StreamEvent.ToolUseStart(outIdx, callId, name)
+
+                            let argEvts =
+                                if rawArgs <> "" then
+                                    [ StreamEvent.ToolInputDelta(outIdx, rawArgs) ]
+                                else
+                                    []
+
+                            { state with HasToolUse = true }, startEvt :: argEvts
+                        | Some "reasoning" ->
+                            match tryStr "encrypted_content" item with
+                            | Some enc when enc <> "" -> state, [ StreamEvent.ThinkingDelta(outIdx, "", Some enc) ]
+                            | _ -> state, []
+                        | _ -> state, []
+
+                | Some "response.function_call_arguments.delta" ->
+                    let outIdx = tryInt "output_index" doc |> Option.defaultValue 0
+                    let delta = tryStr "delta" doc |> Option.defaultValue ""
+
+                    if delta = "" then
+                        state, []
+                    else
+                        { state with HasToolUse = true }, [ StreamEvent.ToolInputDelta(outIdx, delta) ]
+
+                | Some "response.completed"
+                | Some "response.incomplete" ->
+                    let respDoc = tryField "response" doc |> Option.defaultValue doc
+                    let modelOpt = tryStr "model" respDoc |> Option.orElse state.Model
+
+                    let outputHasCall =
+                        tryField "output" respDoc
+                        |> Option.bind asArray
+                        |> Option.defaultValue []
+                        |> List.exists (fun item -> tryStr "type" item = Some "function_call")
+
+                    let hasToolUse = state.HasToolUse || outputHasCall
+                    let usageOpt = tryField "usage" respDoc |> Option.bind parseUsage
+                    let stopReason = mapResponseStatus hasToolUse respDoc
+
+                    let usageEvts =
+                        match usageOpt with
+                        | Some u -> [ StreamEvent.UsageDelta u ]
+                        | None -> []
+
+                    let stopEvts =
+                        if state.Stopped then
+                            []
+                        else
+                            [ StreamEvent.MessageStop stopReason ]
+
+                    {
+                        state with
+                            Model = modelOpt
+                            HasToolUse = hasToolUse
+                            Stopped = true
+                    },
+                    usageEvts @ stopEvts
+
+                | Some "response.failed" ->
+                    let respDoc = tryField "response" doc |> Option.defaultValue doc
+
+                    let err =
+                        match tryField "error" respDoc with
+                        | Some errObj when errObj <> DNull -> classifyResponsesError errObj
+                        | _ -> ProviderError.PermanentClient(400, "OpenAI Responses stream failed.")
+
+                    { state with Stopped = true }, [ StreamEvent.StreamError err ]
+
+                | Some "error" ->
+                    let errObj = tryField "error" doc |> Option.defaultValue doc
+                    { state with Stopped = true }, [ StreamEvent.StreamError(classifyResponsesError errObj) ]
+
+                | _ -> state, []
