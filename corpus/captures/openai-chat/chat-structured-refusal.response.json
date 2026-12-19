@@ -1,0 +1,22 @@
+{
+  "id": "chatcmpl-refusal-01",
+  "object": "chat.completion",
+  "created": 1766160000,
+  "model": "gpt-4o-2024-08-06",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "refusal": "I cannot generate a query targeting restricted customer fields."
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 96,
+    "completion_tokens": 14,
+    "total_tokens": 110
+  }
+}

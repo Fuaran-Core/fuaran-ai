@@ -12,6 +12,7 @@ open Microsoft.FSharp.Reflection
 open Fuaran.AI
 open Fuaran.AI.Client
 open Fuaran.AI.MVU
+open Fuaran.AI.Structured
 open Fuaran.AI.Tests.Check
 
 let private attribute (name: string) (element: XElement) : string =
@@ -95,6 +96,7 @@ let cases: Case list = [
             "SupportsThinking"
             "SupportsEffort"
             "StructuredOutput"
+            "GrammarSupport"
         ]
 
         equal expect "exact ModelCapabilities F# record fields" expectedFields fields
@@ -190,4 +192,55 @@ let cases: Case list = [
                             prop.Name
                             banned)
                         (not (lower.Contains banned)))
+
+    case
+        "Fuaran.AI.Structured.nupkg depends only on FSharp.Core, Fuaran.Core.Wire, Fuaran.Core.Idl, and Fuaran.AI"
+        (fun expect ->
+            let expectedDeps =
+                Set.ofList [ "FSharp.Core"; "Fuaran.Core.Wire"; "Fuaran.Core.Idl"; "Fuaran.AI" ]
+
+            let actualDeps = dependencyIds "Fuaran.AI.Structured"
+            equal expect "Fuaran.AI.Structured nuspec dependency ceiling" expectedDeps actualDeps)
+
+    case "Fuaran.AI.Structured.nupkg ships Fable project and every compiled F# source file under fable/" (fun expect ->
+        use zip = ZipFile.OpenRead(nupkgPath "Fuaran.AI.Structured")
+        let entryNames = zip.Entries |> Seq.map _.FullName |> Set.ofSeq
+
+        expect
+            "fable/Fuaran.AI.Structured.fsproj is packed"
+            (Set.contains "fable/Fuaran.AI.Structured.fsproj" entryNames)
+
+        let fsproj =
+            XDocument.Load(
+                Path.Combine(Host.rootDir.Value.FullName, "src", "Fuaran.AI.Structured", "Fuaran.AI.Structured.fsproj")
+            )
+
+        let compiledFiles =
+            fsproj.Descendants(XName.Get "Compile")
+            |> Seq.map (attribute "Include")
+            |> List.ofSeq
+
+        expect "Fuaran.AI.Structured.fsproj compiles F# sources" (not compiledFiles.IsEmpty)
+
+        for file in compiledFiles do
+            let normalized = "fable/" + file.Replace('\\', '/')
+            expect (sprintf "structured nupkg contains %s" normalized) (Set.contains normalized entryNames))
+
+    case
+        "CLR reflection locks Fuaran.AI.Structured public records against routing, retry-heuristic, and prompt-template fields"
+        (fun expect ->
+            let publicRecordTypes = [ typeof<SymbolTable>; typeof<IdlConstraintSpec>; typeof<NegotiatedConstraint> ]
+
+            for recordType in publicRecordTypes do
+                for prop in FSharpType.GetRecordFields recordType do
+                    let lower = prop.Name.ToLowerInvariant()
+
+                    for banned in BoundaryTests.bannedPolicyTerms do
+                        expect
+                            (sprintf "%s.%s must not carry routing/policy term '%s'" recordType.Name prop.Name banned)
+                            (not (lower.Contains banned))
+
+                    expect
+                        (sprintf "%s.%s must not be a learned callback or heuristic function" recordType.Name prop.Name)
+                        (not (FSharpType.IsFunction prop.PropertyType)))
 ]

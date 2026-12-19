@@ -3,6 +3,7 @@
     <Project Path="src/Fuaran.AI/Fuaran.AI.fsproj" />
     <Project Path="src/Fuaran.AI.Client/Fuaran.AI.Client.fsproj" />
     <Project Path="src/Fuaran.AI.MVU/Fuaran.AI.MVU.fsproj" />
+    <Project Path="src/Fuaran.AI.Structured/Fuaran.AI.Structured.fsproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Fuaran.AI.Tests/Fuaran.AI.Tests.fsproj" />

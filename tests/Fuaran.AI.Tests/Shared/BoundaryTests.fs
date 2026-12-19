@@ -27,6 +27,7 @@ let allowedCapabilityKeys: Set<string> =
         "supportsThinking"
         "supportsEffort"
         "structuredOutput"
+        "grammarSupport"
     ]
 
 /// Banned substrings that must never appear in `ModelCapabilities` member names or catalogue values:
@@ -201,4 +202,54 @@ let cases (host: RepoHost) : Case list = [
                     expect
                         (sprintf "%s must not define trade-secret policy/prompt identifier '%s'" relPath token)
                         (not (lowerSrc.Contains token)))
+
+    case
+        "Fuaran.AI.Structured locks out prompt-engineering templates, learned retry/decomposition heuristics, and routing ladders"
+        (fun expect ->
+            let structuredSourceFiles = [
+                "src/Fuaran.AI.Structured/Types.fs"
+                "src/Fuaran.AI.Structured/StructuredLexical.fs"
+                "src/Fuaran.AI.Structured/IdlCompiler.fs"
+                "src/Fuaran.AI.Structured/CapabilityNegotiator.fs"
+                "src/Fuaran.AI.Structured/OutcomeDecoder.fs"
+                "src/Fuaran.AI.Structured/StructuredCall.fs"
+            ]
+
+            let forbiddenStructuredIdentifiers = [
+                "fallbackchain"
+                "routingladder"
+                "modelrouter"
+                "posturetable"
+                "promptpack"
+                "systemprompt"
+                "exemplar"
+                "fewshot"
+                "few-shot"
+                "corpusretriever"
+                "ragretriever"
+                "failurerate"
+                "skeletonpatch"
+                "opdecomposition"
+                "decompositioncurriculum"
+                "jsonrepair"
+                "repairjson"
+                "retryheuristic"
+                "distilledweight"
+            ]
+
+            for relPath in structuredSourceFiles do
+                expect (sprintf "%s exists" relPath) (host.Exists relPath)
+                let srcText = host.ReadText relPath
+                expect (sprintf "%s is non-empty" relPath) (srcText.Trim().Length > 0)
+                let lowerSrc = srcText.ToLowerInvariant()
+
+                for token in forbiddenStructuredIdentifiers do
+                    expect
+                        (sprintf "%s must not contain prompt/heuristic/routing token '%s'" relPath token)
+                        (not (lowerSrc.Contains token))
+
+                for entry in ModelCatalogue.known do
+                    expect
+                        (sprintf "%s must not hard-code vendor model identifier '%s'" relPath entry.ModelId)
+                        (not (lowerSrc.Contains(entry.ModelId.ToLowerInvariant()))))
 ]

@@ -76,6 +76,22 @@ type StructuredOutputSupport =
     | GrammarAndJsonSchema
     | Unknown of raw: JDoc
 
+/// Constrained-decoding grammar or bounded-depth schema capability supported by a model surface.
+[<RequireQualifiedAccess>]
+type GrammarSupport =
+    /// Native constrained JSON Schema decoding up to bounded structural recursion depth `maxDepth`.
+    | StrictJsonSchema of maxDepth: int
+    /// Structured output enforced exclusively through forced tool or function-call parameter schemas.
+    | ToolSchemaOnly
+    /// `llama.cpp` GBNF context-free grammar token masking (`"grammar"` field).
+    | GbnfGrammar
+    /// `vLLM` and `SGLang` XGrammar EBNF token masking (`"guided_grammar"` field).
+    | XGrammar
+    /// `vLLM`, `SGLang`, and OpenAI Responses LLGuidance `TopLevelGrammar` Lark-JSON token masking.
+    | LlGuidance
+    /// Unrecognised vendor grammar capability descriptor preserved verbatim.
+    | Unknown of raw: JDoc
+
 /// Static, publicly documented vendor capability facts for a single model surface.
 /// Contains strictly static vendor specifications only — never routing policy, failure rates, or prompt templates.
 type ModelCapabilities = {
@@ -93,6 +109,7 @@ type ModelCapabilities = {
     SupportsThinking: bool
     SupportsEffort: bool
     StructuredOutput: StructuredOutputSupport
+    GrammarSupport: GrammarSupport list
 }
 
 /// Static catalogue of publicly documented model specifications and prefix-based family helpers.
@@ -149,6 +166,7 @@ module ModelCatalogue =
             SupportsThinking = true
             SupportsEffort = true
             StructuredOutput = StructuredOutputSupport.StrictJsonSchema
+            GrammarSupport = [ GrammarSupport.StrictJsonSchema 24; GrammarSupport.ToolSchemaOnly ]
         }
         {
             Provider = ProviderFamily.Anthropic
@@ -165,6 +183,7 @@ module ModelCatalogue =
             SupportsThinking = true
             SupportsEffort = true
             StructuredOutput = StructuredOutputSupport.StrictJsonSchema
+            GrammarSupport = [ GrammarSupport.StrictJsonSchema 24; GrammarSupport.ToolSchemaOnly ]
         }
         {
             Provider = ProviderFamily.Anthropic
@@ -181,6 +200,7 @@ module ModelCatalogue =
             SupportsThinking = true
             SupportsEffort = false
             StructuredOutput = StructuredOutputSupport.StrictJsonSchema
+            GrammarSupport = [ GrammarSupport.StrictJsonSchema 24; GrammarSupport.ToolSchemaOnly ]
         }
         {
             Provider = ProviderFamily.OpenAI
@@ -197,6 +217,7 @@ module ModelCatalogue =
             SupportsThinking = false
             SupportsEffort = false
             StructuredOutput = StructuredOutputSupport.StrictJsonSchema
+            GrammarSupport = [ GrammarSupport.StrictJsonSchema 24; GrammarSupport.ToolSchemaOnly ]
         }
         {
             Provider = ProviderFamily.OpenAI
@@ -213,6 +234,11 @@ module ModelCatalogue =
             SupportsThinking = false
             SupportsEffort = false
             StructuredOutput = StructuredOutputSupport.GrammarAndJsonSchema
+            GrammarSupport = [
+                GrammarSupport.StrictJsonSchema 24
+                GrammarSupport.LlGuidance
+                GrammarSupport.ToolSchemaOnly
+            ]
         }
         {
             Provider = ProviderFamily.OpenAI
@@ -229,6 +255,7 @@ module ModelCatalogue =
             SupportsThinking = true
             SupportsEffort = true
             StructuredOutput = StructuredOutputSupport.StrictJsonSchema
+            GrammarSupport = [ GrammarSupport.StrictJsonSchema 24; GrammarSupport.ToolSchemaOnly ]
         }
         {
             Provider = ProviderFamily.OpenAI
@@ -245,6 +272,7 @@ module ModelCatalogue =
             SupportsThinking = true
             SupportsEffort = true
             StructuredOutput = StructuredOutputSupport.StrictJsonSchema
+            GrammarSupport = [ GrammarSupport.StrictJsonSchema 24; GrammarSupport.ToolSchemaOnly ]
         }
         {
             Provider = ProviderFamily.OpenAI
@@ -261,6 +289,7 @@ module ModelCatalogue =
             SupportsThinking = false
             SupportsEffort = false
             StructuredOutput = StructuredOutputSupport.Unsupported
+            GrammarSupport = []
         }
         {
             Provider = ProviderFamily.OpenAI
@@ -277,6 +306,7 @@ module ModelCatalogue =
             SupportsThinking = false
             SupportsEffort = false
             StructuredOutput = StructuredOutputSupport.Unsupported
+            GrammarSupport = []
         }
         {
             Provider = ProviderFamily.Google
@@ -300,6 +330,7 @@ module ModelCatalogue =
             SupportsThinking = true
             SupportsEffort = true
             StructuredOutput = StructuredOutputSupport.StrictJsonSchema
+            GrammarSupport = [ GrammarSupport.StrictJsonSchema 24; GrammarSupport.ToolSchemaOnly ]
         }
         {
             Provider = ProviderFamily.Google
@@ -323,6 +354,7 @@ module ModelCatalogue =
             SupportsThinking = true
             SupportsEffort = true
             StructuredOutput = StructuredOutputSupport.StrictJsonSchema
+            GrammarSupport = [ GrammarSupport.StrictJsonSchema 24; GrammarSupport.ToolSchemaOnly ]
         }
         {
             Provider = ProviderFamily.Google
@@ -339,8 +371,76 @@ module ModelCatalogue =
             SupportsThinking = false
             SupportsEffort = false
             StructuredOutput = StructuredOutputSupport.Unsupported
+            GrammarSupport = []
         }
     ]
+
+    /// Static capability profile for a self-hosted `llama.cpp` (`llama-server`) OpenAI-compatible endpoint.
+    let llamaCpp (modelId: string) (contextWindowTokens: int) (maxOutputTokens: int) : ModelCapabilities = {
+        Provider = ProviderFamily.OpenAICompatible "llama.cpp"
+        ModelId = modelId
+        ApiSurface = ApiSurface.OpenAIChatCompletions
+        ContextWindowTokens = contextWindowTokens
+        MaxOutputTokens = maxOutputTokens
+        InputModalities = [ Modality.Text; Modality.Tool ]
+        OutputModalities = [ Modality.Text; Modality.Tool ]
+        SupportsStreaming = true
+        SupportsToolUse = true
+        SupportsParallelToolCalls = false
+        SupportsPromptCaching = false
+        SupportsThinking = false
+        SupportsEffort = false
+        StructuredOutput = StructuredOutputSupport.GrammarAndJsonSchema
+        GrammarSupport = [ GrammarSupport.GbnfGrammar; GrammarSupport.StrictJsonSchema 24 ]
+    }
+
+    /// Static capability profile for a self-hosted `vLLM` OpenAI-compatible endpoint supporting XGrammar and LLGuidance.
+    let vllm (modelId: string) (contextWindowTokens: int) (maxOutputTokens: int) : ModelCapabilities = {
+        Provider = ProviderFamily.OpenAICompatible "vllm"
+        ModelId = modelId
+        ApiSurface = ApiSurface.OpenAIChatCompletions
+        ContextWindowTokens = contextWindowTokens
+        MaxOutputTokens = maxOutputTokens
+        InputModalities = [ Modality.Text; Modality.Tool ]
+        OutputModalities = [ Modality.Text; Modality.Tool ]
+        SupportsStreaming = true
+        SupportsToolUse = true
+        SupportsParallelToolCalls = true
+        SupportsPromptCaching = false
+        SupportsThinking = false
+        SupportsEffort = false
+        StructuredOutput = StructuredOutputSupport.GrammarAndJsonSchema
+        GrammarSupport = [
+            GrammarSupport.XGrammar
+            GrammarSupport.LlGuidance
+            GrammarSupport.StrictJsonSchema 24
+            GrammarSupport.ToolSchemaOnly
+        ]
+    }
+
+    /// Static capability profile for a self-hosted `SGLang` OpenAI-compatible endpoint supporting XGrammar and LLGuidance.
+    let sglang (modelId: string) (contextWindowTokens: int) (maxOutputTokens: int) : ModelCapabilities = {
+        Provider = ProviderFamily.OpenAICompatible "sglang"
+        ModelId = modelId
+        ApiSurface = ApiSurface.OpenAIChatCompletions
+        ContextWindowTokens = contextWindowTokens
+        MaxOutputTokens = maxOutputTokens
+        InputModalities = [ Modality.Text; Modality.Tool ]
+        OutputModalities = [ Modality.Text; Modality.Tool ]
+        SupportsStreaming = true
+        SupportsToolUse = true
+        SupportsParallelToolCalls = true
+        SupportsPromptCaching = false
+        SupportsThinking = false
+        SupportsEffort = false
+        StructuredOutput = StructuredOutputSupport.GrammarAndJsonSchema
+        GrammarSupport = [
+            GrammarSupport.XGrammar
+            GrammarSupport.LlGuidance
+            GrammarSupport.StrictJsonSchema 24
+            GrammarSupport.ToolSchemaOnly
+        ]
+    }
 
     /// Look up a model's static capabilities by identifier (normalising any leading `"models/"` prefix).
     let tryFind (modelId: string) : ModelCapabilities option =

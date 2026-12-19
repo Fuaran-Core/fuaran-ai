@@ -12,6 +12,7 @@
     <Compile Include="../Shared/VendorWireTests.fs" />
     <Compile Include="../Shared/ClientTests.fs" />
     <Compile Include="../Shared/MvuTests.fs" />
+    <Compile Include="../Shared/StructuredTests.fs" />
     <Compile Include="../Shared/Suites.fs" />
     <Compile Include="NodeHost.fs" />
     <Compile Include="Main.fs" />
@@ -20,6 +21,7 @@
     <ProjectReference Include="../../../src/Fuaran.AI/Fuaran.AI.fsproj" />
     <ProjectReference Include="../../../src/Fuaran.AI.Client/Fuaran.AI.Client.fsproj" />
     <ProjectReference Include="../../../src/Fuaran.AI.MVU/Fuaran.AI.MVU.fsproj" />
+    <ProjectReference Include="../../../src/Fuaran.AI.Structured/Fuaran.AI.Structured.fsproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FSharp.Core" />

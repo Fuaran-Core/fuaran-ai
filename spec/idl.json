@@ -865,6 +865,20 @@
             "args": [],
             "name": "StructuredOutputSupport"
           }
+        },
+        {
+          "name": "grammarSupport",
+          "optionality": {
+            "$type": "required"
+          },
+          "type": {
+            "$type": "list",
+            "of": {
+              "$type": "union",
+              "args": [],
+              "name": "GrammarSupport"
+            }
+          }
         }
       ],
       "name": "ModelCapabilities"
@@ -1425,6 +1439,66 @@
     },
     {
       "annotations": {
+        "doc": "Constrained-decoding grammar or bounded-depth schema capability."
+      },
+      "cases": [
+        {
+          "fields": [
+            {
+              "name": "maxDepth",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            }
+          ],
+          "tag": "strict_json_schema"
+        },
+        {
+          "fields": [],
+          "tag": "tool_schema_only"
+        },
+        {
+          "fields": [],
+          "tag": "gbnf_grammar"
+        },
+        {
+          "fields": [],
+          "tag": "xgrammar"
+        },
+        {
+          "fields": [],
+          "tag": "llguidance"
+        },
+        {
+          "fields": [
+            {
+              "name": "raw",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "hosted",
+                "hostSurface": {
+                  "decode": "Fuaran.Core.JDoc.ofJVal",
+                  "encode": "Fuaran.Core.JDoc.toJVal",
+                  "fsharp": "Fuaran.Core.JDoc",
+                  "refusal": "typed"
+                },
+                "wire": "json"
+              }
+            }
+          ],
+          "tag": "unknown"
+        }
+      ],
+      "name": "GrammarSupport",
+      "params": []
+    },
+    {
+      "annotations": {
         "doc": "Source of an image content block."
       },
       "cases": [
@@ -1628,6 +1702,38 @@
         {
           "fields": [
             {
+              "name": "schemaName",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "maxDepth",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "int"
+              }
+            },
+            {
+              "name": "schema",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "json"
+              }
+            }
+          ],
+          "tag": "strict_json_schema"
+        },
+        {
+          "fields": [
+            {
               "name": "syntax",
               "optionality": {
                 "$type": "required"
@@ -1647,6 +1753,80 @@
             }
           ],
           "tag": "grammar"
+        },
+        {
+          "fields": [
+            {
+              "name": "grammar",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "gbnf_grammar"
+        },
+        {
+          "fields": [
+            {
+              "name": "grammar",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "xgrammar"
+        },
+        {
+          "fields": [
+            {
+              "name": "grammar",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            }
+          ],
+          "tag": "llguidance"
+        },
+        {
+          "fields": [
+            {
+              "name": "beginTag",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "endTag",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "str"
+              }
+            },
+            {
+              "name": "schema",
+              "optionality": {
+                "$type": "required"
+              },
+              "type": {
+                "$type": "json"
+              }
+            }
+          ],
+          "tag": "structural_tag"
         },
         {
           "fields": [

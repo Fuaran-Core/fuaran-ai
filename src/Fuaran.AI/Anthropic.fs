@@ -123,11 +123,48 @@ module Anthropic =
                     @ [ "schema", schema; "strict", DBool strict ]
                 )
             )
+        | OutputConstraint.StrictJsonSchema(schemaName, maxDepth, schema) ->
+            toAnthropicStrictSchemaDoc maxDepth schema
+            |> Result.map (fun schemaDoc ->
+                DObj [
+                    "type", DStr "json_schema"
+                    "name", DStr schemaName
+                    "schema", schemaDoc
+                    "strict", DBool true
+                ])
         | OutputConstraint.Grammar(syntax, _) ->
             Error(
                 ProviderError.SchemaUnsupported(
                     "grammar:" + syntax,
                     "Anthropic Messages API does not support formal grammar output constraints."
+                )
+            )
+        | OutputConstraint.GbnfGrammar _ ->
+            Error(
+                ProviderError.SchemaUnsupported(
+                    "grammar:gbnf",
+                    "Anthropic Messages API does not support GBNF grammar output constraints."
+                )
+            )
+        | OutputConstraint.XGrammar _ ->
+            Error(
+                ProviderError.SchemaUnsupported(
+                    "grammar:xgrammar",
+                    "Anthropic Messages API does not support XGrammar output constraints."
+                )
+            )
+        | OutputConstraint.LlGuidance _ ->
+            Error(
+                ProviderError.SchemaUnsupported(
+                    "grammar:llguidance",
+                    "Anthropic Messages API does not support LLGuidance output constraints."
+                )
+            )
+        | OutputConstraint.StructuralTag _ ->
+            Error(
+                ProviderError.SchemaUnsupported(
+                    "structural_tag",
+                    "Anthropic Messages API does not support structural_tag output constraints."
                 )
             )
         | OutputConstraint.Unknown raw -> Ok raw

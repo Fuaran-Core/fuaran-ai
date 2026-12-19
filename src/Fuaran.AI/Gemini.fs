@@ -188,11 +188,45 @@ module Gemini =
         | OutputConstraint.JsonObject -> Ok [ "responseMimeType", DStr "application/json" ]
         | OutputConstraint.JsonSchema(_name, _descOpt, schema, _strict) ->
             Ok [ "responseMimeType", DStr "application/json"; "responseSchema", schema ]
+        | OutputConstraint.StrictJsonSchema(_schemaName, maxDepth, schema) ->
+            toGeminiResponseSchemaDoc maxDepth schema
+            |> Result.map (fun schemaDoc -> [
+                "responseMimeType", DStr "application/json"
+                "responseSchema", schemaDoc
+            ])
         | OutputConstraint.Grammar(syntax, _) ->
             Error(
                 ProviderError.SchemaUnsupported(
                     "grammar:" + syntax,
                     "Gemini generateContent does not support formal grammar output constraints."
+                )
+            )
+        | OutputConstraint.GbnfGrammar _ ->
+            Error(
+                ProviderError.SchemaUnsupported(
+                    "grammar:gbnf",
+                    "Gemini generateContent does not support GBNF grammar output constraints."
+                )
+            )
+        | OutputConstraint.XGrammar _ ->
+            Error(
+                ProviderError.SchemaUnsupported(
+                    "grammar:xgrammar",
+                    "Gemini generateContent does not support XGrammar output constraints."
+                )
+            )
+        | OutputConstraint.LlGuidance _ ->
+            Error(
+                ProviderError.SchemaUnsupported(
+                    "grammar:llguidance",
+                    "Gemini generateContent does not support LLGuidance output constraints."
+                )
+            )
+        | OutputConstraint.StructuralTag _ ->
+            Error(
+                ProviderError.SchemaUnsupported(
+                    "structural_tag",
+                    "Gemini generateContent does not support structural_tag output constraints."
                 )
             )
         | OutputConstraint.Unknown raw -> Ok [ "responseSchema", raw ]

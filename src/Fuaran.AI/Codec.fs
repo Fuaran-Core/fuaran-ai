@@ -628,7 +628,23 @@ module Codec =
             ToolChoice.Unknown
 
     let private outputConstraintTags =
-        Set.ofList [ "json_object"; "json_schema"; "grammar" ]
+        Set.ofList [
+            "json_object"
+            "json_schema"
+            "strict_json_schema"
+            "grammar"
+            "gbnf_grammar"
+            "xgrammar"
+            "llguidance"
+            "structural_tag"
+        ]
+
+    let private encodeJVal (value: JVal) : JDoc =
+        match JDoc.ofJVal value with
+        | Ok doc -> doc
+        | Error _ -> DObj []
+
+    let private decodeJVal: JDocDecoder<JVal> = fun doc -> JDoc.toJVal doc
 
     let encodeOutputConstraint (constraintSpec: OutputConstraint) : JDoc =
         match constraintSpec with
@@ -639,8 +655,23 @@ module Codec =
                 ([ "name", DStr name ]
                  @ optMember "description" DStr description
                  @ [ "schema", schema; "strict", DBool strict ])
+        | OutputConstraint.StrictJsonSchema(schemaName, maxDepth, schema) ->
+            tagged "strict_json_schema" [
+                "schemaName", DStr schemaName
+                "maxDepth", encodeInt maxDepth
+                "schema", encodeJVal schema
+            ]
         | OutputConstraint.Grammar(syntax, definition) ->
             tagged "grammar" [ "syntax", DStr syntax; "definition", DStr definition ]
+        | OutputConstraint.GbnfGrammar grammar -> tagged "gbnf_grammar" [ "grammar", DStr grammar ]
+        | OutputConstraint.XGrammar grammar -> tagged "xgrammar" [ "grammar", DStr grammar ]
+        | OutputConstraint.LlGuidance grammar -> tagged "llguidance" [ "grammar", DStr grammar ]
+        | OutputConstraint.StructuralTag(beginTag, endTag, schema) ->
+            tagged "structural_tag" [
+                "beginTag", DStr beginTag
+                "endTag", DStr endTag
+                "schema", encodeJVal schema
+            ]
         | OutputConstraint.Unknown raw -> encodeUnknown outputConstraintTags raw
 
     let decodeOutputConstraint: JDocDecoder<OutputConstraint> =
@@ -657,11 +688,35 @@ module Codec =
                             JDocDecoder.fieldOr "strict" true JDocDecoder.bool
                             |> JDocDecoder.map (fun strict ->
                                 OutputConstraint.JsonSchema(name, description, schema, strict)))))
+                "strict_json_schema",
+                JDocDecoder.field "schemaName" JDocDecoder.str
+                |> JDocDecoder.bind (fun schemaName ->
+                    JDocDecoder.field "maxDepth" JDocDecoder.int
+                    |> JDocDecoder.bind (fun maxDepth ->
+                        JDocDecoder.field "schema" decodeJVal
+                        |> JDocDecoder.map (fun schema ->
+                            OutputConstraint.StrictJsonSchema(schemaName, maxDepth, schema))))
                 "grammar",
                 JDocDecoder.pair
                     (JDocDecoder.field "syntax" JDocDecoder.str)
                     (JDocDecoder.field "definition" JDocDecoder.str)
                     (fun syntax definition -> OutputConstraint.Grammar(syntax, definition))
+                "gbnf_grammar",
+                JDocDecoder.field "grammar" JDocDecoder.str
+                |> JDocDecoder.map OutputConstraint.GbnfGrammar
+                "xgrammar",
+                JDocDecoder.field "grammar" JDocDecoder.str
+                |> JDocDecoder.map OutputConstraint.XGrammar
+                "llguidance",
+                JDocDecoder.field "grammar" JDocDecoder.str
+                |> JDocDecoder.map OutputConstraint.LlGuidance
+                "structural_tag",
+                JDocDecoder.field "beginTag" JDocDecoder.str
+                |> JDocDecoder.bind (fun beginTag ->
+                    JDocDecoder.field "endTag" JDocDecoder.str
+                    |> JDocDecoder.bind (fun endTag ->
+                        JDocDecoder.field "schema" decodeJVal
+                        |> JDocDecoder.map (fun schema -> OutputConstraint.StructuralTag(beginTag, endTag, schema))))
             ]
             OutputConstraint.Unknown
 
@@ -876,6 +931,37 @@ module Codec =
             ]
             StructuredOutputSupport.Unknown
 
+    let private grammarSupportTags =
+        Set.ofList [
+            "strict_json_schema"
+            "tool_schema_only"
+            "gbnf_grammar"
+            "xgrammar"
+            "llguidance"
+        ]
+
+    let encodeGrammarSupport (support: GrammarSupport) : JDoc =
+        match support with
+        | GrammarSupport.StrictJsonSchema maxDepth -> tagged "strict_json_schema" [ "maxDepth", encodeInt maxDepth ]
+        | GrammarSupport.ToolSchemaOnly -> tagged "tool_schema_only" []
+        | GrammarSupport.GbnfGrammar -> tagged "gbnf_grammar" []
+        | GrammarSupport.XGrammar -> tagged "xgrammar" []
+        | GrammarSupport.LlGuidance -> tagged "llguidance" []
+        | GrammarSupport.Unknown raw -> encodeUnknown grammarSupportTags raw
+
+    let decodeGrammarSupport: JDocDecoder<GrammarSupport> =
+        decodeOpenUnion
+            [
+                "strict_json_schema",
+                JDocDecoder.field "maxDepth" JDocDecoder.int
+                |> JDocDecoder.map GrammarSupport.StrictJsonSchema
+                "tool_schema_only", JDocDecoder.succeed GrammarSupport.ToolSchemaOnly
+                "gbnf_grammar", JDocDecoder.succeed GrammarSupport.GbnfGrammar
+                "xgrammar", JDocDecoder.succeed GrammarSupport.XGrammar
+                "llguidance", JDocDecoder.succeed GrammarSupport.LlGuidance
+            ]
+            GrammarSupport.Unknown
+
     let encodeModelCapabilities (caps: ModelCapabilities) : JDoc =
         DObj [
             "provider", encodeProviderFamily caps.Provider
@@ -892,6 +978,7 @@ module Codec =
             "supportsThinking", DBool caps.SupportsThinking
             "supportsEffort", DBool caps.SupportsEffort
             "structuredOutput", encodeStructuredOutputSupport caps.StructuredOutput
+            "grammarSupport", DArr(caps.GrammarSupport |> List.map encodeGrammarSupport)
         ]
 
     let decodeModelCapabilities: JDocDecoder<ModelCapabilities> =
@@ -924,22 +1011,29 @@ module Codec =
                                                             JDocDecoder.field
                                                                 "structuredOutput"
                                                                 decodeStructuredOutputSupport
-                                                            |> JDocDecoder.map (fun structured -> {
-                                                                Provider = provider
-                                                                ModelId = modelId
-                                                                ApiSurface = apiSurface
-                                                                ContextWindowTokens = contextWindow
-                                                                MaxOutputTokens = maxOutput
-                                                                InputModalities = inputModalities
-                                                                OutputModalities = outputModalities
-                                                                SupportsStreaming = streaming
-                                                                SupportsToolUse = toolUse
-                                                                SupportsParallelToolCalls = parallelTools
-                                                                SupportsPromptCaching = caching
-                                                                SupportsThinking = thinking
-                                                                SupportsEffort = effort
-                                                                StructuredOutput = structured
-                                                            }))))))))))))))
+                                                            |> JDocDecoder.bind (fun structured ->
+                                                                JDocDecoder.fieldOr
+                                                                    "grammarSupport"
+                                                                    []
+                                                                    (JDocDecoder.list decodeGrammarSupport)
+                                                                |> JDocDecoder.map (fun grammarSupport -> {
+                                                                    Provider = provider
+                                                                    ModelId = modelId
+                                                                    ApiSurface = apiSurface
+                                                                    ContextWindowTokens = contextWindow
+                                                                    MaxOutputTokens = maxOutput
+                                                                    InputModalities = inputModalities
+                                                                    OutputModalities = outputModalities
+                                                                    SupportsStreaming = streaming
+                                                                    SupportsToolUse = toolUse
+                                                                    SupportsParallelToolCalls =
+                                                                        parallelTools
+                                                                    SupportsPromptCaching = caching
+                                                                    SupportsThinking = thinking
+                                                                    SupportsEffort = effort
+                                                                    StructuredOutput = structured
+                                                                    GrammarSupport = grammarSupport
+                                                                })))))))))))))))
 
     // ---- Closed StreamEvent & EventFrame ----
 

@@ -167,21 +167,67 @@ module OpenAIResponses =
         | ToolChoice.Specific toolName -> DObj [ "type", DStr "function"; "name", DStr toolName ]
         | ToolChoice.Unknown raw -> raw
 
-    let private encodeTextFormat (constraintSpec: OutputConstraint) : JDoc =
-        let formatDoc =
+    let private encodeTextFormat (constraintSpec: OutputConstraint) : Result<JDoc, ProviderError> =
+        let formatResult =
             match constraintSpec with
-            | OutputConstraint.JsonObject -> DObj [ "type", DStr "json_object" ]
+            | OutputConstraint.JsonObject -> Ok(DObj [ "type", DStr "json_object" ])
             | OutputConstraint.JsonSchema(name, descOpt, schema, strict) ->
-                DObj(
-                    [ "type", DStr "json_schema"; "name", DStr name ]
-                    @ optField "description" DStr descOpt
-                    @ [ "schema", schema; "strict", DBool strict ]
+                Ok(
+                    DObj(
+                        [ "type", DStr "json_schema"; "name", DStr name ]
+                        @ optField "description" DStr descOpt
+                        @ [ "schema", schema; "strict", DBool strict ]
+                    )
                 )
+            | OutputConstraint.StrictJsonSchema(schemaName, maxDepth, schema) ->
+                toOpenAIStrictSchemaDoc maxDepth schema
+                |> Result.map (fun schemaDoc ->
+                    DObj [
+                        "type", DStr "json_schema"
+                        "name", DStr schemaName
+                        "schema", schemaDoc
+                        "strict", DBool true
+                    ])
             | OutputConstraint.Grammar(syntax, definition) ->
-                DObj [ "type", DStr "grammar"; "syntax", DStr syntax; "definition", DStr definition ]
-            | OutputConstraint.Unknown raw -> raw
+                Ok(DObj [ "type", DStr "grammar"; "syntax", DStr syntax; "definition", DStr definition ])
+            | OutputConstraint.LlGuidance grammar ->
+                if String.IsNullOrWhiteSpace grammar then
+                    Error(
+                        ProviderError.Configuration
+                            "OutputConstraint.LlGuidance requires a non-empty grammar definition."
+                    )
+                else
+                    Ok(
+                        DObj [
+                            "type", DStr "grammar"
+                            "syntax", DStr "lark"
+                            "definition", DStr(extractLlGuidanceLark grammar)
+                        ]
+                    )
+            | OutputConstraint.GbnfGrammar _ ->
+                Error(
+                    ProviderError.SchemaUnsupported(
+                        "grammar:gbnf",
+                        "OpenAI Responses API does not support GBNF grammar output constraints."
+                    )
+                )
+            | OutputConstraint.XGrammar _ ->
+                Error(
+                    ProviderError.SchemaUnsupported(
+                        "grammar:xgrammar",
+                        "OpenAI Responses API does not support XGrammar output constraints."
+                    )
+                )
+            | OutputConstraint.StructuralTag _ ->
+                Error(
+                    ProviderError.SchemaUnsupported(
+                        "structural_tag",
+                        "OpenAI Responses API does not support structural_tag output constraints."
+                    )
+                )
+            | OutputConstraint.Unknown raw -> Ok raw
 
-        DObj [ "format", formatDoc ]
+        formatResult |> Result.map (fun formatDoc -> DObj [ "format", formatDoc ])
 
     let private encodeReasoningConfig
         (effortOpt: EffortLevel option)
@@ -233,9 +279,15 @@ module OpenAIResponses =
                     )
                 )
             | _ ->
-                match encodeReasoningConfig request.Options.Effort request.Options.Thinking with
-                | Error err -> Error err
-                | Ok reasoningOpt ->
+                let textFormatResult =
+                    match request.Options.ResponseSchema with
+                    | None -> Ok None
+                    | Some spec -> encodeTextFormat spec |> Result.map Some
+
+                match encodeReasoningConfig request.Options.Effort request.Options.Thinking, textFormatResult with
+                | Error err, _ -> Error err
+                | _, Error err -> Error err
+                | Ok reasoningOpt, Ok textFormatOpt ->
                     let instructionsOpt = encodeInstructions request.System
                     let inputItems = request.Messages |> List.collect encodeMessageItems
 
@@ -257,7 +309,7 @@ module OpenAIResponses =
                             @ optField "max_output_tokens" encodeInt request.Options.MaxTokens
                             @ optField "temperature" encodeFloat request.Options.Temperature
                             @ optField "reasoning" id reasoningOpt
-                            @ optField "text" encodeTextFormat request.Options.ResponseSchema
+                            @ optField "text" id textFormatOpt
                             @ streamField
                         )
                     )
@@ -288,13 +340,30 @@ module OpenAIResponses =
             | None -> Some baseUsage
         | _ -> None
 
-    let private mapResponseStatus (hasToolUse: bool) (doc: JDoc) : StopReason =
+    let private outputItemsHaveRefusal (items: JDoc list) : bool =
+        items
+        |> List.exists (fun itemDoc ->
+            tryStr "type" itemDoc = Some "message"
+            && (tryField "content" itemDoc
+                |> Option.bind asArray
+                |> Option.defaultValue []
+                |> List.exists (fun part ->
+                    tryStr "type" part = Some "refusal"
+                    && (tryStr "refusal" part
+                        |> Option.orElseWith (fun () -> tryStr "text" part)
+                        |> Option.exists (fun r -> r <> "")))))
+
+    let private mapResponseStatus (hasToolUse: bool) (hasRefusal: bool) (doc: JDoc) : StopReason =
         if hasToolUse then
             StopReason.ToolUse
         else
             match tryStr "status" doc with
             | Some "completed"
-            | None -> StopReason.EndTurn
+            | None ->
+                if hasRefusal then
+                    StopReason.ContentFilter
+                else
+                    StopReason.EndTurn
             | Some "incomplete" ->
                 match tryField "incomplete_details" doc |> Option.bind (tryStr "reason") with
                 | Some "max_output_tokens" -> StopReason.MaxTokens
@@ -408,7 +477,8 @@ module OpenAIResponses =
                                     | ContentBlock.ToolUse _ -> true
                                     | _ -> false)
 
-                            let stopReason = mapResponseStatus hasToolUse doc
+                            let hasRefusal = outputItemsHaveRefusal rawItems
+                            let stopReason = mapResponseStatus hasToolUse hasRefusal doc
                             let usage = tryField "usage" doc |> Option.bind parseUsage
 
                             Ok {
@@ -428,6 +498,7 @@ module OpenAIResponses =
     type StreamState = private {
         Model: string option
         HasToolUse: bool
+        HasRefusal: bool
         Stopped: bool
     }
 
@@ -435,6 +506,7 @@ module OpenAIResponses =
     let initialStreamState: StreamState = {
         Model = None
         HasToolUse = false
+        HasRefusal = false
         Stopped = false
     }
 
@@ -452,10 +524,9 @@ module OpenAIResponses =
                 state, []
             else
                 let reason =
-                    if state.HasToolUse then
-                        StopReason.ToolUse
-                    else
-                        StopReason.EndTurn
+                    if state.HasToolUse then StopReason.ToolUse
+                    elif state.HasRefusal then StopReason.ContentFilter
+                    else StopReason.EndTurn
 
                 { state with Stopped = true }, [ StreamEvent.MessageStop reason ]
         else
@@ -487,8 +558,7 @@ module OpenAIResponses =
                     else
                         state, [ StreamEvent.ThinkingDelta(outIdx, delta, None) ]
 
-                | Some "response.output_text.delta"
-                | Some "response.refusal.delta" ->
+                | Some "response.output_text.delta" ->
                     let outIdx = tryInt "output_index" doc |> Option.defaultValue 0
                     let delta = tryStr "delta" doc |> Option.defaultValue ""
 
@@ -496,6 +566,18 @@ module OpenAIResponses =
                         state, []
                     else
                         state, [ StreamEvent.TextDelta(outIdx, delta) ]
+
+                | Some "response.refusal.delta" ->
+                    let outIdx = tryInt "output_index" doc |> Option.defaultValue 0
+                    let delta = tryStr "delta" doc |> Option.defaultValue ""
+                    let nextState = { state with HasRefusal = true }
+
+                    if delta = "" then
+                        nextState, []
+                    else
+                        nextState, [ StreamEvent.TextDelta(outIdx, delta) ]
+
+                | Some "response.refusal.done" -> { state with HasRefusal = true }, []
 
                 | Some "response.output_item.added" ->
                     let outIdx = tryInt "output_index" doc |> Option.defaultValue 0
@@ -541,15 +623,17 @@ module OpenAIResponses =
                     let respDoc = tryField "response" doc |> Option.defaultValue doc
                     let modelOpt = tryStr "model" respDoc |> Option.orElse state.Model
 
+                    let outputItems =
+                        tryField "output" respDoc |> Option.bind asArray |> Option.defaultValue []
+
                     let outputHasCall =
-                        tryField "output" respDoc
-                        |> Option.bind asArray
-                        |> Option.defaultValue []
+                        outputItems
                         |> List.exists (fun item -> tryStr "type" item = Some "function_call")
 
                     let hasToolUse = state.HasToolUse || outputHasCall
+                    let hasRefusal = state.HasRefusal || outputItemsHaveRefusal outputItems
                     let usageOpt = tryField "usage" respDoc |> Option.bind parseUsage
-                    let stopReason = mapResponseStatus hasToolUse respDoc
+                    let stopReason = mapResponseStatus hasToolUse hasRefusal respDoc
 
                     let usageEvts =
                         match usageOpt with

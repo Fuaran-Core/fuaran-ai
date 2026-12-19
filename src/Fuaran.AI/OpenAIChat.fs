@@ -159,25 +159,80 @@ module OpenAIChat =
         | ToolChoice.Specific toolName -> DObj [ "type", DStr "function"; "function", DObj [ "name", DStr toolName ] ]
         | ToolChoice.Unknown raw -> raw
 
-    let private encodeResponseFormat (constraintSpec: OutputConstraint) : JDoc =
+    let private encodeOutputConstraintFields
+        (constraintSpec: OutputConstraint)
+        : Result<(string * JDoc) list, ProviderError> =
         match constraintSpec with
-        | OutputConstraint.JsonObject -> DObj [ "type", DStr "json_object" ]
+        | OutputConstraint.JsonObject -> Ok [ "response_format", DObj [ "type", DStr "json_object" ] ]
         | OutputConstraint.JsonSchema(name, descOpt, schema, strict) ->
-            DObj [
-                "type", DStr "json_schema"
-                "json_schema",
-                DObj(
-                    [ "name", DStr name ]
-                    @ optField "description" DStr descOpt
-                    @ [ "schema", schema; "strict", DBool strict ]
-                )
+            Ok [
+                "response_format",
+                DObj [
+                    "type", DStr "json_schema"
+                    "json_schema",
+                    DObj(
+                        [ "name", DStr name ]
+                        @ optField "description" DStr descOpt
+                        @ [ "schema", schema; "strict", DBool strict ]
+                    )
+                ]
             ]
+        | OutputConstraint.StrictJsonSchema(schemaName, maxDepth, schema) ->
+            toOpenAIStrictSchemaDoc maxDepth schema
+            |> Result.map (fun schemaDoc -> [
+                "response_format",
+                DObj [
+                    "type", DStr "json_schema"
+                    "json_schema", DObj [ "name", DStr schemaName; "schema", schemaDoc; "strict", DBool true ]
+                ]
+            ])
         | OutputConstraint.Grammar(syntax, definition) ->
-            DObj [
-                "type", DStr "grammar"
-                "grammar", DObj [ "syntax", DStr syntax; "definition", DStr definition ]
+            Ok [
+                "response_format",
+                DObj [
+                    "type", DStr "grammar"
+                    "grammar", DObj [ "syntax", DStr syntax; "definition", DStr definition ]
+                ]
             ]
-        | OutputConstraint.Unknown raw -> raw
+        | OutputConstraint.GbnfGrammar grammar ->
+            if String.IsNullOrWhiteSpace grammar then
+                Error(ProviderError.Configuration "OutputConstraint.GbnfGrammar requires a non-empty grammar string.")
+            else
+                Ok [ "grammar", DStr grammar ]
+        | OutputConstraint.XGrammar grammar ->
+            if String.IsNullOrWhiteSpace grammar then
+                Error(ProviderError.Configuration "OutputConstraint.XGrammar requires a non-empty grammar string.")
+            else
+                Ok [ "guided_grammar", DStr grammar; "guided_decoding_backend", DStr "xgrammar" ]
+        | OutputConstraint.LlGuidance grammar ->
+            if String.IsNullOrWhiteSpace grammar then
+                Error(ProviderError.Configuration "OutputConstraint.LlGuidance requires a non-empty grammar string.")
+            else
+                Ok [ "guided_grammar", DStr grammar; "guided_decoding_backend", DStr "guidance" ]
+        | OutputConstraint.StructuralTag(beginTag, endTag, schema) ->
+            if String.IsNullOrWhiteSpace beginTag || String.IsNullOrWhiteSpace endTag then
+                Error(
+                    ProviderError.Configuration
+                        "OutputConstraint.StructuralTag requires non-empty beginTag and endTag strings."
+                )
+            else
+                jdocOfJVal "structural_tag" schema
+                |> Result.map (fun schemaDoc ->
+                    let stripped =
+                        match schemaDoc with
+                        | DObj fs -> DObj(fs |> List.filter (fun (k, _) -> k <> "$schema"))
+                        | other -> other
+
+                    [
+                        "response_format",
+                        DObj [
+                            "type", DStr "structural_tag"
+                            "structures",
+                            DArr [ DObj [ "begin", DStr beginTag; "schema", stripped; "end", DStr endTag ] ]
+                            "triggers", DArr [ DStr beginTag ]
+                        ]
+                    ])
+        | OutputConstraint.Unknown raw -> Ok [ "response_format", raw ]
 
     /// Build an OpenAI `/v1/chat/completions` request payload with an optional fallback `defaultModel` and `stream` toggle.
     let buildRequestWith
@@ -196,41 +251,49 @@ module OpenAIChat =
                     )
                 )
             | _ ->
-                let wireMessages =
-                    encodeSystemMessage request.System
-                    @ (request.Messages |> List.collect encodeConversationMessage)
+                let constraintResult =
+                    match request.Options.ResponseSchema with
+                    | None -> Ok []
+                    | Some spec -> encodeOutputConstraintFields spec
 
-                let toolsField =
-                    if request.Tools.IsEmpty then
-                        []
-                    else
-                        [ "tools", DArr(request.Tools |> List.map encodeToolDefinition) ]
+                match constraintResult with
+                | Error err -> Error err
+                | Ok constraintFields ->
+                    let wireMessages =
+                        encodeSystemMessage request.System
+                        @ (request.Messages |> List.collect encodeConversationMessage)
 
-                let stopField =
-                    if request.Options.StopSequences.IsEmpty then
-                        []
-                    else
-                        [ "stop", DArr(request.Options.StopSequences |> List.map DStr) ]
+                    let toolsField =
+                        if request.Tools.IsEmpty then
+                            []
+                        else
+                            [ "tools", DArr(request.Tools |> List.map encodeToolDefinition) ]
 
-                let streamFields =
-                    if stream then
-                        [ "stream", DBool true; "stream_options", DObj [ "include_usage", DBool true ] ]
-                    else
-                        []
+                    let stopField =
+                        if request.Options.StopSequences.IsEmpty then
+                            []
+                        else
+                            [ "stop", DArr(request.Options.StopSequences |> List.map DStr) ]
 
-                Ok(
-                    DObj(
-                        [ "model", DStr model; "messages", DArr wireMessages ]
-                        @ toolsField
-                        @ optField "tool_choice" encodeToolChoice request.Options.ToolChoice
-                        @ optField "max_completion_tokens" encodeInt request.Options.MaxTokens
-                        @ optField "temperature" encodeFloat request.Options.Temperature
-                        @ optField "reasoning_effort" (fun e -> DStr(EffortLevel.toWire e)) request.Options.Effort
-                        @ optField "response_format" encodeResponseFormat request.Options.ResponseSchema
-                        @ stopField
-                        @ streamFields
+                    let streamFields =
+                        if stream then
+                            [ "stream", DBool true; "stream_options", DObj [ "include_usage", DBool true ] ]
+                        else
+                            []
+
+                    Ok(
+                        DObj(
+                            [ "model", DStr model; "messages", DArr wireMessages ]
+                            @ toolsField
+                            @ optField "tool_choice" encodeToolChoice request.Options.ToolChoice
+                            @ optField "max_completion_tokens" encodeInt request.Options.MaxTokens
+                            @ optField "temperature" encodeFloat request.Options.Temperature
+                            @ optField "reasoning_effort" (fun e -> DStr(EffortLevel.toWire e)) request.Options.Effort
+                            @ constraintFields
+                            @ stopField
+                            @ streamFields
+                        )
                     )
-                )
 
     /// Build a non-streaming OpenAI `/v1/chat/completions` request payload.
     let buildRequest (request: CallRequest) : Result<JDoc, ProviderError> = buildRequestWith None false request
@@ -296,6 +359,23 @@ module OpenAIChat =
                 match argsResult with
                 | Ok argsDoc -> Ok(ContentBlock.ToolUse(id, name, argsDoc))
                 | Error err -> Error err
+
+    let private messageHasRefusal (msgDoc: JDoc) : bool =
+        let topLevelRefusal =
+            match tryStr "refusal" msgDoc with
+            | Some r when r <> "" -> true
+            | _ -> false
+
+        let partRefusal =
+            match tryField "content" msgDoc with
+            | Some(DArr parts) ->
+                parts
+                |> List.exists (fun part ->
+                    tryStr "type" part = Some "refusal"
+                    && (tryStr "refusal" part |> Option.exists (fun r -> r <> "")))
+            | _ -> false
+
+        topLevelRefusal || partRefusal
 
     let private parseMessageBlocks (msgDoc: JDoc) : Result<ContentBlock list, ProviderError> =
         let reasoningBlocks =
@@ -375,7 +455,19 @@ module OpenAIChat =
                                 | ContentBlock.ToolUse _ -> true
                                 | _ -> false)
 
-                        let stopReason = mapFinishReason hasToolUse (tryStr "finish_reason" firstChoice)
+                        let hasRefusal =
+                            match tryField "message" firstChoice with
+                            | Some msgDoc -> messageHasRefusal msgDoc
+                            | None -> false
+
+                        let baseReason = mapFinishReason hasToolUse (tryStr "finish_reason" firstChoice)
+
+                        let stopReason =
+                            if hasRefusal && not hasToolUse && baseReason = StopReason.EndTurn then
+                                StopReason.ContentFilter
+                            else
+                                baseReason
+
                         let usage = tryField "usage" doc |> Option.bind parseUsage
 
                         Ok {
@@ -400,6 +492,7 @@ module OpenAIChat =
         ToolBlockIndices: Map<int, int>
         StartedTools: Set<int>
         HasToolUse: bool
+        HasRefusal: bool
         PendingStopReason: StopReason option
         Stopped: bool
     }
@@ -413,6 +506,7 @@ module OpenAIChat =
         ToolBlockIndices = Map.empty
         StartedTools = Set.empty
         HasToolUse = false
+        HasRefusal = false
         PendingStopReason = None
         Stopped = false
     }
@@ -420,13 +514,20 @@ module OpenAIChat =
     /// Model identifier captured from OpenAI Chat SSE chunks, when received.
     let streamModel (state: StreamState) : string option = state.Model
 
+    let private effectiveStopReason (state: StreamState) (baseReason: StopReason) : StopReason =
+        if state.HasRefusal && not state.HasToolUse && baseReason = StopReason.EndTurn then
+            StopReason.ContentFilter
+        else
+            baseReason
+
     /// Emit the terminal `MessageStop` if the stream closed after `finish_reason` without a `[DONE]` sentinel frame.
     let finalizeStream (state: StreamState) : StreamState * StreamEvent list =
         if state.Stopped then
             state, []
         else
             match state.PendingStopReason with
-            | Some reason -> { state with Stopped = true }, [ StreamEvent.MessageStop reason ]
+            | Some reason ->
+                { state with Stopped = true }, [ StreamEvent.MessageStop(effectiveStopReason state reason) ]
             | None -> state, []
 
     /// Pure single-frame SSE transition for OpenAI Chat Completions streams.
@@ -439,7 +540,7 @@ module OpenAIChat =
             if state.Stopped then
                 state, []
             else
-                let reason =
+                let baseReason =
                     match state.PendingStopReason with
                     | Some r -> r
                     | None ->
@@ -447,6 +548,8 @@ module OpenAIChat =
                             StopReason.ToolUse
                         else
                             StopReason.EndTurn
+
+                let reason = effectiveStopReason state baseReason
 
                 { state with Stopped = true }, [ StreamEvent.MessageStop reason ]
         else
@@ -508,6 +611,26 @@ module OpenAIChat =
                                         allocated
 
                                 emitted.Add(StreamEvent.TextDelta(idx, text))
+                            | _ -> ()
+
+                            match tryStr "refusal" delta with
+                            | Some rText when rText <> "" ->
+                                let idx =
+                                    match cur.TextBlockIndex with
+                                    | Some existing -> existing
+                                    | None ->
+                                        let allocated = cur.NextBlockIndex
+
+                                        cur <- {
+                                            cur with
+                                                TextBlockIndex = Some allocated
+                                                NextBlockIndex = allocated + 1
+                                        }
+
+                                        allocated
+
+                                cur <- { cur with HasRefusal = true }
+                                emitted.Add(StreamEvent.TextDelta(idx, rText))
                             | _ -> ()
 
                             match tryField "tool_calls" delta |> Option.bind asArray with

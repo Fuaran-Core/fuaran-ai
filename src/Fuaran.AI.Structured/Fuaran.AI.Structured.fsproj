@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <PackageId>Fuaran.AI.Structured</PackageId>
+    <Description>Fuaran.AI.Structured — fail-closed constrained-decoding capability negotiation, bounded-depth Fuaran.Core.Idl and runtime symbol-table wire lowering onto Anthropic, OpenAI, Gemini, llama.cpp (GBNF), and vLLM/SGLang (XGrammar/LLGuidance), and total JDoc response and stream decoding. Fable-clean; public nuget.org dependencies only.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Types.fs" />
+    <Compile Include="StructuredLexical.fs" />
+    <Compile Include="IdlCompiler.fs" />
+    <Compile Include="CapabilityNegotiator.fs" />
+    <Compile Include="OutcomeDecoder.fs" />
+    <Compile Include="StructuredCall.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fuaran.AI/Fuaran.AI.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <PackageReference Include="Fuaran.Core.Wire" />
+    <PackageReference Include="Fuaran.Core.Idl" />
+  </ItemGroup>
+</Project>

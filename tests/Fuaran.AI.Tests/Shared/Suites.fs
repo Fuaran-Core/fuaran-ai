@@ -13,4 +13,5 @@ let shared (host: RepoHost) : (string * Case list) list = [
     "VendorWire", VendorWireTests.cases host
     "Client", ClientTests.cases host
     "MVU", MvuTests.cases
+    "Structured", StructuredTests.cases host
 ]

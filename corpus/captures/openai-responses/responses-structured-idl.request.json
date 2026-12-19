@@ -1,0 +1,102 @@
+{
+  "model": "o4-mini",
+  "input": [
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Sum order amounts."
+        }
+      ]
+    }
+  ],
+  "max_output_tokens": 512,
+  "text": {
+    "format": {
+      "type": "json_schema",
+      "name": "MetricOp",
+      "schema": {
+        "$ref": "#/$defs/R_MetricOp",
+        "$defs": {
+          "R_MetricOp": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "table": {
+                    "type": "string",
+                    "enum": [
+                      "orders",
+                      "sessions"
+                    ]
+                  },
+                  "column": {
+                    "type": "string",
+                    "enum": [
+                      "amount_cents",
+                      "duration_ms"
+                    ]
+                  },
+                  "agg": {
+                    "type": "string",
+                    "enum": [
+                      "count",
+                      "sum"
+                    ]
+                  }
+                },
+                "required": [
+                  "table",
+                  "column",
+                  "agg"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "table": {
+                    "type": "string",
+                    "enum": [
+                      "orders",
+                      "sessions"
+                    ]
+                  },
+                  "column": {
+                    "type": "string",
+                    "enum": [
+                      "amount_cents",
+                      "duration_ms"
+                    ]
+                  },
+                  "agg": {
+                    "type": "string",
+                    "enum": [
+                      "count",
+                      "sum"
+                    ]
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "table",
+                  "column",
+                  "agg",
+                  "limit"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "strict": true
+    }
+  }
+}

@@ -180,6 +180,7 @@ module ContractIdl =
                     reqField "supportsThinking" TBool
                     reqField "supportsEffort" TBool
                     reqField "structuredOutput" (TUnion("StructuredOutputSupport", []))
+                    reqField "grammarSupport" (TList(TUnion("GrammarSupport", [])))
                 ]
             recordDecl "EventFrame" "Parsed Server-Sent Events frame." [
                 optField "event" TStr
@@ -298,7 +299,16 @@ module ContractIdl =
                     reqField "schema" jdocType
                     reqField "strict" TBool
                 ]
+                unionCase "strict_json_schema" [
+                    reqField "schemaName" TStr
+                    reqField "maxDepth" TInt
+                    reqField "schema" TJson
+                ]
                 unionCase "grammar" [ reqField "syntax" TStr; reqField "definition" TStr ]
+                unionCase "gbnf_grammar" [ reqField "grammar" TStr ]
+                unionCase "xgrammar" [ reqField "grammar" TStr ]
+                unionCase "llguidance" [ reqField "grammar" TStr ]
+                unionCase "structural_tag" [ reqField "beginTag" TStr; reqField "endTag" TStr; reqField "schema" TJson ]
                 unionCase "unknown" [ reqField "raw" jdocType ]
             ]
             unionDecl "ModelOverrideOutcome" "Closed audit record of per-call model override resolution." [
@@ -331,6 +341,14 @@ module ContractIdl =
                 unionCase "json_mode_only" []
                 unionCase "strict_json_schema" []
                 unionCase "grammar_and_json_schema" []
+                unionCase "unknown" [ reqField "raw" jdocType ]
+            ]
+            unionDecl "GrammarSupport" "Constrained-decoding grammar or bounded-depth schema capability." [
+                unionCase "strict_json_schema" [ reqField "maxDepth" TInt ]
+                unionCase "tool_schema_only" []
+                unionCase "gbnf_grammar" []
+                unionCase "xgrammar" []
+                unionCase "llguidance" []
                 unionCase "unknown" [ reqField "raw" jdocType ]
             ]
             unionDecl "StreamEvent" "Closed streaming event vocabulary across model vendors." [

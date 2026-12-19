@@ -99,8 +99,18 @@ type OutputConstraint =
     | JsonObject
     /// Require conformance to a named JSON Schema document (`strict = true` enables constrained decoding where supported).
     | JsonSchema of name: string * description: string option * schema: JDoc * strict: bool
+    /// Require conformance to a bounded-depth strict JSON Schema (`1 <= maxDepth <= 24`).
+    | StrictJsonSchema of schemaName: string * maxDepth: int * schema: JVal
     /// Require conformance to a formal grammar specification (for example `"ebnf"`, `"lark"`, or `"regex"`).
     | Grammar of syntax: string * definition: string
+    /// Require conformance to a `llama.cpp` GBNF context-free grammar (`"grammar"` field on OpenAI-compatible endpoints).
+    | GbnfGrammar of grammar: string
+    /// Require conformance to a `vLLM` or `SGLang` XGrammar EBNF grammar (`"guided_grammar"` field on OpenAI-compatible endpoints).
+    | XGrammar of grammar: string
+    /// Require conformance to an LLGuidance `TopLevelGrammar` Lark-JSON grammar (`"guided_grammar"` or `"lark"` grammar field).
+    | LlGuidance of grammar: string
+    /// Require conformance to a `vLLM` or `SGLang` structural-tag wrapper carrying a bounded strict JSON Schema.
+    | StructuralTag of beginTag: string * endTag: string * schema: JVal
     /// Unrecognised vendor response-format constraint preserved verbatim.
     | Unknown of raw: JDoc
 

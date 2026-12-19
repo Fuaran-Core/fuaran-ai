@@ -1,0 +1,53 @@
+{
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "Sum order amounts."
+        }
+      ]
+    }
+  ],
+  "generationConfig": {
+    "maxOutputTokens": 512,
+    "responseMimeType": "application/json",
+    "responseSchema": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string",
+          "enum": [
+            "orders",
+            "sessions"
+          ]
+        },
+        "column": {
+          "type": "string",
+          "enum": [
+            "amount_cents",
+            "duration_ms"
+          ]
+        },
+        "agg": {
+          "type": "string",
+          "enum": [
+            "count",
+            "sum"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "table",
+        "column",
+        "agg"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

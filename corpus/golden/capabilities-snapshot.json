@@ -28,7 +28,16 @@
     "supportsEffort": true,
     "structuredOutput": {
       "$type": "strict_json_schema"
-    }
+    },
+    "grammarSupport": [
+      {
+        "$type": "strict_json_schema",
+        "maxDepth": 24
+      },
+      {
+        "$type": "tool_schema_only"
+      }
+    ]
   },
   {
     "provider": {
@@ -57,6 +66,12 @@
     "structuredOutput": {
       "mode": "experimental_cfg",
       "maxRules": 256
-    }
+    },
+    "grammarSupport": [
+      {
+        "engine": "experimental_dfa_mask",
+        "maxStates": 4096
+      }
+    ]
   }
 ]

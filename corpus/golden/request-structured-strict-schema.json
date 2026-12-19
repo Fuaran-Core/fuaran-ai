@@ -1,0 +1,43 @@
+{
+  "system": [],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "$type": "text",
+          "text": "Sum order amounts."
+        }
+      ]
+    }
+  ],
+  "tools": [],
+  "options": {
+    "model": "claude-sonnet-4-6",
+    "maxTokens": 512,
+    "cacheHints": [],
+    "responseSchema": {
+      "$type": "strict_json_schema",
+      "schemaName": "MetricOp",
+      "maxDepth": 4,
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "enum": [
+              "orders",
+              "sessions"
+            ]
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "stopSequences": []
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "system": [],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "$type": "text",
+          "text": "Sum order amounts."
+        }
+      ]
+    }
+  ],
+  "tools": [],
+  "options": {
+    "model": "qwen2.5-coder-7b-instruct",
+    "maxTokens": 256,
+    "cacheHints": [],
+    "responseSchema": {
+      "$type": "gbnf_grammar",
+      "grammar": "root ::= ws d0_r_metricop ws\nd0_r_metricop ::= \"{\" ws \"\\\"table\\\"\" ws \":\" ws (\"\\\"orders\\\"\" | \"\\\"sessions\\\"\") ws \"}\"\nws ::= [ \\t\\n\\r]*"
+    },
+    "stopSequences": []
+  }
+}

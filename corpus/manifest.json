@@ -45,6 +45,21 @@
       "id": "golden-capabilities-snapshot",
       "kind": "model_capabilities_list",
       "file": "golden/capabilities-snapshot.json"
+    },
+    {
+      "id": "golden-request-structured-gbnf",
+      "kind": "call_request",
+      "file": "golden/request-structured-gbnf.json"
+    },
+    {
+      "id": "golden-request-structured-xgrammar",
+      "kind": "call_request",
+      "file": "golden/request-structured-xgrammar.json"
+    },
+    {
+      "id": "golden-request-structured-strict-schema",
+      "kind": "call_request",
+      "file": "golden/request-structured-strict-schema.json"
     }
   ],
   "captures": [
@@ -166,6 +181,55 @@
       "surface": "gemini_embeddings",
       "kind": "vendor_embedding_response",
       "file": "captures/gemini/batch-embed-contents.response.json"
+    },
+    {
+      "id": "capture-anthropic-structured-idl-request",
+      "vendor": "anthropic",
+      "surface": "anthropic_messages",
+      "kind": "vendor_request",
+      "file": "captures/anthropic/messages-structured-idl.request.json"
+    },
+    {
+      "id": "capture-openai-responses-structured-idl-request",
+      "vendor": "openai",
+      "surface": "openai_responses",
+      "kind": "vendor_request",
+      "file": "captures/openai-responses/responses-structured-idl.request.json"
+    },
+    {
+      "id": "capture-gemini-structured-idl-request",
+      "vendor": "google",
+      "surface": "gemini_generate_content",
+      "kind": "vendor_request",
+      "file": "captures/gemini/generate-content-structured-idl.request.json"
+    },
+    {
+      "id": "capture-llama-cpp-gbnf-structured-idl-request",
+      "vendor": "llama.cpp",
+      "surface": "openai_chat_completions",
+      "kind": "vendor_request",
+      "file": "captures/llama-cpp/chat-gbnf-structured-idl.request.json"
+    },
+    {
+      "id": "capture-vllm-xgrammar-structured-idl-request",
+      "vendor": "vllm",
+      "surface": "openai_chat_completions",
+      "kind": "vendor_request",
+      "file": "captures/vllm/chat-xgrammar-structured-idl.request.json"
+    },
+    {
+      "id": "capture-openai-chat-structured-refusal",
+      "vendor": "openai",
+      "surface": "openai_chat_completions",
+      "kind": "vendor_response",
+      "file": "captures/openai-chat/chat-structured-refusal.response.json"
+    },
+    {
+      "id": "capture-anthropic-structured-truncated-sse",
+      "vendor": "anthropic",
+      "surface": "anthropic_messages",
+      "kind": "vendor_sse",
+      "file": "captures/anthropic/messages-structured-truncated.sse.json"
     }
   ]
 }
