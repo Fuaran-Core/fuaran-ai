@@ -191,9 +191,9 @@ type private SwitchModel = {
 }
 
 let cases: Case list = [
-    case
+    caseAsync
         "mid-stream cancellation via CancelTurn cancels CancellationToken immediately and blocks post-cancel events"
-        (fun expect ->
+        (fun expect -> async {
             let suspended = ResizeArray<SuspendedCall>()
 
             let liveClient =
@@ -262,6 +262,9 @@ let cases: Case list = [
                 }
             )
 
+            // Yield the F# Async trampoline so any queued FromContinuations callback drains before assertions.
+            do! Async.Sleep 20
+
             equal expect "StreamingText stays cleared after post-cancel probes" "" runtime.Model.StreamingText
 
             equal
@@ -274,11 +277,12 @@ let cases: Case list = [
                 expect
                 "phase remains Settled Cancelled"
                 (PlacementPhase.Settled PlacementOutcome.Cancelled)
-                runtime.Model.Phase)
+                runtime.Model.Phase
+        })
 
-    case
+    caseAsync
         "mid-stream subscription key replacement (req-1 -> req-2) cancels req-1 token and isolates req-2 stream"
-        (fun expect ->
+        (fun expect -> async {
             let suspended = ResizeArray<string * SuspendedCall>()
 
             let liveClient =
@@ -413,6 +417,15 @@ let cases: Case list = [
                 }
             )
 
+            // Yield the F# Async trampoline until the enqueued FromContinuations completion drains on 2-vCPU CI runners.
+            let mutable attempts = 0
+
+            while not runtime.Running.IsEmpty && attempts < 100 do
+                do! Async.Sleep 10
+                attempts <- attempts + 1
+
+            do! Async.Sleep 10
+
             equal
                 expect
                 "only pre-cancel req-1 chunk and live req-2 chunks delivered"
@@ -420,7 +433,8 @@ let cases: Case list = [
                 runtime.Model.Chunks
 
             equal expect "only req-2 completed" [ "req-2" ] runtime.Model.CompletedIds
-            expect "all resources idle after req-2 completes" runtime.Running.IsEmpty)
+            expect "all resources idle after req-2 completes" runtime.Running.IsEmpty
+        })
 
     case
         "deterministic transcript replay executes with zero network calls and reproduces identical final PlacementModel"
