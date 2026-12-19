@@ -7,6 +7,7 @@ module Fuaran.AI.Tests.BoundaryTests
 
 open Fuaran.Core
 open Fuaran.AI
+open Fuaran.AI.MVU
 open Fuaran.AI.Tests.Check
 
 /// Allowed JSON member keys on an encoded `ModelCapabilities` record — strictly static public vendor facts.
@@ -50,7 +51,13 @@ let bannedPolicyTerms: string list = [
     "tier"
 ]
 
-let cases: Case list = [
+/// Additional substrings forbidden in `ReferencePrompt` output and `Fuaran.AI.MVU` sources to lock out
+/// learned prompt packs, few-shot exemplar seeding, corpus/RAG retrieval, and empirical routing ladders.
+let bannedPromptAndMvuTerms: string list =
+    bannedPolicyTerms
+    @ [ "few-shot"; "fewshot"; "rag"; "retrieval"; "corpus"; "```" ]
+
+let cases (host: RepoHost) : Case list = [
     case
         "ModelCatalogue contains non-empty unique entries across Anthropic, OpenAI (Chat + Responses), and Google"
         (fun expect ->
@@ -124,4 +131,74 @@ let cases: Case list = [
                     ok (entry.ModelId + " read") (Codec.readJsonWith Codec.decodeModelCapabilities json)
 
                 equal expect (entry.ModelId + " round-trip") entry roundTripped)
+
+    case
+        "ReferencePrompt and Fuaran.AI.MVU lock out learned prompt packs, exemplars, retrieval, and routing ladders"
+        (fun expect ->
+            for toolSet in [ []; [ "readSchema"; "applyPlacement"; "presentSummary" ] ] do
+                let prompt = ReferencePrompt.build toolSet
+                let lines = prompt.Replace("\r\n", "\n").Split('\n')
+
+                expect "ReferencePrompt is non-empty" (prompt.Trim().Length > 0)
+
+                expect
+                    (sprintf "ReferencePrompt line count (%d) <= %d" lines.Length ReferencePrompt.MaxLines)
+                    (lines.Length <= ReferencePrompt.MaxLines)
+
+                expect
+                    (sprintf "ReferencePrompt char count (%d) <= %d" prompt.Length ReferencePrompt.MaxChars)
+                    (prompt.Length <= ReferencePrompt.MaxChars)
+
+                let lowerPrompt = prompt.ToLowerInvariant()
+
+                for banned in bannedPromptAndMvuTerms do
+                    expect
+                        (sprintf "ReferencePrompt output must not contain '%s'" banned)
+                        (not (lowerPrompt.Contains banned))
+
+                for entry in ModelCatalogue.known do
+                    expect
+                        (sprintf "ReferencePrompt must not hard-code vendor model id '%s'" entry.ModelId)
+                        (not (lowerPrompt.Contains(entry.ModelId.ToLowerInvariant())))
+
+                equal
+                    expect
+                    "systemBlocks wraps ReferencePrompt.build in a single Text block"
+                    [ ContentBlock.Text prompt ]
+                    (ReferencePrompt.systemBlocks toolSet)
+
+            let refPromptSource = host.ReadText "src/Fuaran.AI.MVU/ReferencePrompt.fs"
+            let refPromptLines = refPromptSource.Replace("\r\n", "\n").Split('\n')
+
+            expect
+                (sprintf "ReferencePrompt.fs source stays compact (%d lines <= 80)" refPromptLines.Length)
+                (refPromptLines.Length <= 80)
+
+            let mvuSourceFiles = [
+                "src/Fuaran.AI.MVU/ModelCallResource.fs"
+                "src/Fuaran.AI.MVU/ReferencePrompt.fs"
+                "src/Fuaran.AI.MVU/PlacementLoop.fs"
+            ]
+
+            let forbiddenMvuIdentifiers = [
+                "fallbackchain"
+                "routingladder"
+                "modelrouter"
+                "posturetable"
+                "promptpack"
+                "exemplarpack"
+                "exemplarseed"
+                "corpusretriever"
+                "ragretriever"
+                "failurerate"
+            ]
+
+            for relPath in mvuSourceFiles do
+                expect (sprintf "%s exists" relPath) (host.Exists relPath)
+                let lowerSrc = (host.ReadText relPath).ToLowerInvariant()
+
+                for token in forbiddenMvuIdentifiers do
+                    expect
+                        (sprintf "%s must not define trade-secret policy/prompt identifier '%s'" relPath token)
+                        (not (lowerSrc.Contains token)))
 ]

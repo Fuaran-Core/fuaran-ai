@@ -8,8 +8,9 @@ open Fuaran.AI.Tests.Check
 
 let shared (host: RepoHost) : (string * Case list) list = [
     "Contract", ContractTests.cases
-    "Boundary", BoundaryTests.cases
+    "Boundary", BoundaryTests.cases host
     "Corpus", CorpusTests.cases host
     "VendorWire", VendorWireTests.cases host
     "Client", ClientTests.cases host
+    "MVU", MvuTests.cases
 ]

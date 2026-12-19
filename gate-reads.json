@@ -9,6 +9,7 @@
     "Fuaran.AI.slnx",
     "src/Fuaran.AI/Fuaran.AI.fsproj",
     "src/Fuaran.AI.Client/Fuaran.AI.Client.fsproj",
+    "src/Fuaran.AI.MVU/Fuaran.AI.MVU.fsproj",
     "tests/Fuaran.AI.Tests/Fuaran.AI.Tests.fsproj",
     "tests/Fuaran.AI.Tests/Node/Fuaran.AI.Tests.Node.fsproj"
   ],

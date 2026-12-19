@@ -35,7 +35,8 @@ function Stop-OnFailure([string] $Name) {
 
 $packages = @(
     'Fuaran.AI',
-    'Fuaran.AI.Client'
+    'Fuaran.AI.Client',
+    'Fuaran.AI.MVU'
 )
 
 # 1. tools

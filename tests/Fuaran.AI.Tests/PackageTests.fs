@@ -11,6 +11,7 @@ open System.Xml.Linq
 open Microsoft.FSharp.Reflection
 open Fuaran.AI
 open Fuaran.AI.Client
+open Fuaran.AI.MVU
 open Fuaran.AI.Tests.Check
 
 let private attribute (name: string) (element: XElement) : string =
@@ -147,5 +148,46 @@ let cases: Case list = [
                 for banned in BoundaryTests.bannedPolicyTerms do
                     expect
                         (sprintf "ClientConfig property '%s' must not carry routing/policy term '%s'" prop.Name banned)
+                        (not (lower.Contains banned)))
+
+    case "Fuaran.AI.MVU.nupkg depends only on FSharp.Core, Fuaran.AI, Fuaran.AI.Client, and Fuaran.MVU" (fun expect ->
+        let expectedDeps =
+            Set.ofList [ "FSharp.Core"; "Fuaran.AI"; "Fuaran.AI.Client"; "Fuaran.MVU" ]
+
+        let actualDeps = dependencyIds "Fuaran.AI.MVU"
+        equal expect "Fuaran.AI.MVU nuspec dependency ceiling" expectedDeps actualDeps)
+
+    case "Fuaran.AI.MVU.nupkg ships Fable project and every compiled F# source file under fable/" (fun expect ->
+        use zip = ZipFile.OpenRead(nupkgPath "Fuaran.AI.MVU")
+        let entryNames = zip.Entries |> Seq.map _.FullName |> Set.ofSeq
+
+        expect "fable/Fuaran.AI.MVU.fsproj is packed" (Set.contains "fable/Fuaran.AI.MVU.fsproj" entryNames)
+
+        let fsproj =
+            XDocument.Load(Path.Combine(Host.rootDir.Value.FullName, "src", "Fuaran.AI.MVU", "Fuaran.AI.MVU.fsproj"))
+
+        let compiledFiles =
+            fsproj.Descendants(XName.Get "Compile")
+            |> Seq.map (attribute "Include")
+            |> List.ofSeq
+
+        expect "Fuaran.AI.MVU.fsproj compiles F# sources" (not compiledFiles.IsEmpty)
+
+        for file in compiledFiles do
+            let normalized = "fable/" + file.Replace('\\', '/')
+            expect (sprintf "mvu nupkg contains %s" normalized) (Set.contains normalized entryNames))
+
+    case
+        "CLR reflection locks PlacementConfig record fields to structural agent, tool, option, and budget settings only"
+        (fun expect ->
+            for prop in FSharpType.GetRecordFields typeof<PlacementConfig> do
+                let lower = prop.Name.ToLowerInvariant()
+
+                for banned in BoundaryTests.bannedPolicyTerms do
+                    expect
+                        (sprintf
+                            "PlacementConfig property '%s' must not carry routing/policy term '%s'"
+                            prop.Name
+                            banned)
                         (not (lower.Contains banned)))
 ]
