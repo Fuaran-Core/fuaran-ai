@@ -26,24 +26,27 @@ type ToolDisposition =
     /// Terminate the turn immediately on a rendered answer (`renderedSummary`), synthesizing paired `ToolResult` history for Turn-2 wire validity.
     | TurnEndingAnswer of renderedSummary: string
 
-/// Pure caller-supplied schema-decoding, pre-load verification, policy-gating, and bounded execution witnesses.
+/// Pure caller-supplied schema-decoding, pre-load verification, policy-gating, tool-output taint classification, and bounded execution witnesses.
 /// Decouples `Fuaran.AI.MVU` from specific policy or bounded-program packages while letting hosts plug both in directly.
 type PlacementWitness<'Placement, 'Verified> = {
     /// Strictly decode raw tool name and JSON arguments against the host's schema.
     DecodeTool: string -> JDoc -> Result<'Placement, string>
     /// Pre-load verification of a decoded placement (bounds, coverage, invariants) prior to gating or execution.
     VerifyPlacement: 'Placement -> Result<'Verified, string>
-    /// Policy gate evaluated strictly under the model's `Principal.Agent` ceiling (`agentPrincipal`, `toolUseId`, `toolName`, `verified`).
-    DecideGate: Principal -> string -> string -> 'Verified -> PlacementGateDecision
+    /// Policy gate evaluated strictly under the model's `Principal.Agent` ceiling and accumulated monotonic `SessionTaint`
+    /// (`agentPrincipal`, `sessionTaint`, `toolUseId`, `toolName`, `verified`).
+    DecideGate: Principal -> SessionTaint -> string -> string -> 'Verified -> PlacementGateDecision
     /// Execute or render a verified, allowed placement on the host's bounded interpreter.
     ExecutePlacement: 'Verified -> Result<ToolDisposition, string>
+    /// Classify any untrusted or policy-bearing taint introduced by an executed tool output; joined monotonically into `PlacementModel.SessionTaint`.
+    ClassifyToolOutput: string -> 'Verified -> ToolDisposition -> SessionTaint
 }
 
 /// Companion constructors for `PlacementWitness`.
 [<RequireQualifiedAccess>]
 module PlacementWitness =
 
-    /// Construct a `PlacementWitness` whose bounded `disposition` projection is total.
+    /// Construct a `PlacementWitness` whose bounded `disposition` projection is total and whose tool outputs introduce no additional taint.
     let ofDisposition
         (decodeTool: string -> JDoc -> Result<'Placement, string>)
         (verifyPlacement: 'Placement -> Result<'Verified, string>)
@@ -53,8 +56,27 @@ module PlacementWitness =
         {
             DecodeTool = decodeTool
             VerifyPlacement = verifyPlacement
+            DecideGate =
+                fun principal _sessionTaint toolUseId toolName verified ->
+                    decideGate principal toolUseId toolName verified
+            ExecutePlacement = fun verified -> Ok(disposition verified)
+            ClassifyToolOutput = fun _ _ _ -> SessionTaint.bottom
+        }
+
+    /// Construct a taint-aware `PlacementWitness` receiving accumulated `SessionTaint` in `decideGate` and classifying executed tool outputs via `classifyToolOutput`.
+    let ofTaintedDisposition
+        (decodeTool: string -> JDoc -> Result<'Placement, string>)
+        (verifyPlacement: 'Placement -> Result<'Verified, string>)
+        (decideGate: Principal -> SessionTaint -> string -> string -> 'Verified -> PlacementGateDecision)
+        (classifyToolOutput: string -> 'Verified -> ToolDisposition -> SessionTaint)
+        (disposition: 'Verified -> ToolDisposition)
+        : PlacementWitness<'Placement, 'Verified> =
+        {
+            DecodeTool = decodeTool
+            VerifyPlacement = verifyPlacement
             DecideGate = decideGate
             ExecutePlacement = fun verified -> Ok(disposition verified)
+            ClassifyToolOutput = classifyToolOutput
         }
 
 /// Iteration and token ceilings bounding a single user turn in the reference placement loop.
@@ -82,6 +104,8 @@ type PlacementConfig = {
     Options: CallOptions
     /// Per-turn iteration and cumulative token budget ceilings.
     Budget: PlacementBudget
+    /// Initial session taint ceiling seeded when the loop initializes (`SessionTaint.bottom` by default).
+    InitialTaint: SessionTaint
 }
 
 /// Companion constructors and modifiers for `PlacementConfig` (`with*` sets a field).
@@ -95,6 +119,7 @@ module PlacementConfig =
         Tools = tools
         Options = CallOptions.empty
         Budget = PlacementBudget.defaults
+        InitialTaint = SessionTaint.bottom
     }
 
     let withSystem (systemBlocks: ContentBlock list) (config: PlacementConfig) : PlacementConfig = {
@@ -110,6 +135,11 @@ module PlacementConfig =
     let withBudget (budget: PlacementBudget) (config: PlacementConfig) : PlacementConfig = {
         config with
             Budget = budget
+    }
+
+    let withInitialTaint (taint: SessionTaint) (config: PlacementConfig) : PlacementConfig = {
+        config with
+            InitialTaint = taint
     }
 
 /// One assistant `ContentBlock.ToolUse` item queued for sequential decode, verification, and gating.
@@ -177,6 +207,8 @@ type PlacementModel<'Verified> = {
     NextRequestNumber: int
     /// Structured refusal recorded when `ApprovePending` presents a digest that does not match `PendingApproval.PreviewDigest`.
     LastApprovalError: string option
+    /// Monotonic session taint accumulated across all turns and tool outputs (`SessionTaint.join`; never lowered by user turns or cancellations).
+    SessionTaint: SessionTaint
 }
 
 /// Messages accepted by the reference placement loop component.
@@ -186,6 +218,10 @@ type PlacementMsg =
     | SubmitUserText of text: string
     /// Submit a new user turn with ordered `blocks` (accepted when `Idle` or `Settled`).
     | SubmitUserBlocks of blocks: ContentBlock list
+    /// Submit a new user turn carrying external `taint` joined monotonically onto `SessionTaint` (accepted when `Idle` or `Settled`).
+    | SubmitTaintedUserBlocks of blocks: ContentBlock list * taint: SessionTaint
+    /// Monotonically join external context `taint` into `SessionTaint` without starting a model call.
+    | JoinSessionTaint of taint: SessionTaint
     /// Cancel the active turn (`Streaming` or `AwaitingApproval`), immediately stopping any in-flight model-call resource.
     | CancelTurn
     /// Receive an event (`Event`, `Completed`, or `Failed`) from the keyed `ModelCallResource`.
@@ -273,6 +309,7 @@ module PlacementLoop =
         (completedRev: ContentBlock list)
         (remaining: PendingToolCall list)
         (renderedSummary: string)
+        (outputTaint: SessionTaint)
         : PlacementModel<'Verified> =
         let answeredBlock =
             ContentBlock.ToolResult(call.ToolUseId, Some call.ToolName, ToolResultContent.Text renderedSummary, false)
@@ -294,6 +331,7 @@ module PlacementLoop =
                 AcceptedPlacements = model.AcceptedPlacements @ [ verified ]
                 StreamingText = ""
                 LastApprovalError = None
+                SessionTaint = SessionTaint.join model.SessionTaint outputTaint
         }
 
     let rec private evaluateToolBatch
@@ -334,7 +372,9 @@ module PlacementLoop =
                     evaluateToolBatch witness agentPrincipal model (errBlock :: completedRev) rest
 
                 | Ok verified ->
-                    match witness.DecideGate agentPrincipal call.ToolUseId call.ToolName verified with
+                    match
+                        witness.DecideGate agentPrincipal model.SessionTaint call.ToolUseId call.ToolName verified
+                    with
                     | PlacementGateDecision.Deny guidance ->
                         let denyBlock =
                             ContentBlock.ToolResult(
@@ -379,20 +419,24 @@ module PlacementLoop =
 
             evaluateToolBatch witness agentPrincipal model (errBlock :: completedRev) rest
 
-        | Ok(ToolDisposition.ContinueLoop resultContent) ->
+        | Ok(ToolDisposition.ContinueLoop resultContent as disp) ->
             let okBlock =
                 ContentBlock.ToolResult(call.ToolUseId, Some call.ToolName, ToolResultContent.Text resultContent, false)
+
+            let outputTaint = witness.ClassifyToolOutput call.ToolName verified disp
 
             let nextModel = {
                 model with
                     AcceptedPlacements = model.AcceptedPlacements @ [ verified ]
                     LastApprovalError = None
+                    SessionTaint = SessionTaint.join model.SessionTaint outputTaint
             }
 
             evaluateToolBatch witness agentPrincipal nextModel (okBlock :: completedRev) rest
 
-        | Ok(ToolDisposition.TurnEndingAnswer renderedSummary) ->
-            settleTurnEndingAnswer model verified call completedRev rest renderedSummary
+        | Ok(ToolDisposition.TurnEndingAnswer renderedSummary as disp) ->
+            let outputTaint = witness.ClassifyToolOutput call.ToolName verified disp
+            settleTurnEndingAnswer model verified call completedRev rest renderedSummary outputTaint
 
     /// Pure initial model and empty boot steps for `config`.
     let init (config: PlacementConfig) : PlacementModel<'Verified> * Step<PlacementMsg, NoEffect> list =
@@ -406,6 +450,7 @@ module PlacementLoop =
             TotalTokens = 0
             NextRequestNumber = 1
             LastApprovalError = None
+            SessionTaint = config.InitialTaint
         },
         []
 
@@ -415,7 +460,7 @@ module PlacementLoop =
         (msg: PlacementMsg)
         (model: PlacementModel<'Verified>)
         : PlacementModel<'Verified> * Step<PlacementMsg, NoEffect> list =
-        let startUserTurn (blocks: ContentBlock list) =
+        let startUserTurn (blocks: ContentBlock list) (addedTaint: SessionTaint) =
             match model.Phase with
             | PlacementPhase.Idle
             | PlacementPhase.Settled _ ->
@@ -425,6 +470,7 @@ module PlacementLoop =
                         StreamingText = ""
                         TurnIterations = 0
                         LastApprovalError = None
+                        SessionTaint = SessionTaint.join model.SessionTaint addedTaint
                 }
 
                 startNextCall prepared, []
@@ -432,8 +478,15 @@ module PlacementLoop =
             | PlacementPhase.AwaitingApproval _ -> model, []
 
         match msg with
-        | PlacementMsg.SubmitUserText text -> startUserTurn [ ContentBlock.Text text ]
-        | PlacementMsg.SubmitUserBlocks blocks -> startUserTurn blocks
+        | PlacementMsg.SubmitUserText text -> startUserTurn [ ContentBlock.Text text ] SessionTaint.bottom
+        | PlacementMsg.SubmitUserBlocks blocks -> startUserTurn blocks SessionTaint.bottom
+        | PlacementMsg.SubmitTaintedUserBlocks(blocks, taint) -> startUserTurn blocks taint
+        | PlacementMsg.JoinSessionTaint taint ->
+            {
+                model with
+                    SessionTaint = SessionTaint.join model.SessionTaint taint
+            },
+            []
 
         | PlacementMsg.CancelTurn ->
             match model.Phase with

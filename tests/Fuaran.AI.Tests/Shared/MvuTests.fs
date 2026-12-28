@@ -1059,4 +1059,160 @@ let cases: Case list = [
                 "halted at MaxIterationsReached before starting req-2"
                 (PlacementPhase.Settled PlacementOutcome.MaxIterationsReached)
                 iterRuntime.Model.Phase)
+
+    case
+        "SessionTaint satisfies product join-semilattice laws and threads monotonically through PlacementLoop DecideGate"
+        (fun expect ->
+            let refs = [ "ext-web"; "mcp-tool"; "pii-ref" ]
+
+            let rec subsets rem =
+                match rem with
+                | [] -> [ [] ]
+                | r :: rs ->
+                    let tail = subsets rs
+                    tail @ (tail |> List.map (fun s -> r :: s))
+
+            let samples = [
+                for sub in subsets refs do
+                    yield SessionTaint.create sub false
+                    yield SessionTaint.create sub true
+            ]
+
+            equal expect "16 finite lattice points" 16 samples.Length
+            equal expect "zero join-semilattice law failures" [] (SessionTaint.joinLawFailures samples)
+
+            for sample in samples do
+                let encoded = SessionTaint.encode sample
+                let decoded = ok "SessionTaint.decode" (SessionTaint.decode encoded)
+                equal expect "SessionTaint JDoc round-trip" sample decoded
+
+            // Intra-batch and multi-turn taint propagation in PlacementLoop:
+            // lookupMetric introduces untrusted external taint ("ext-web", adHoc=true), causing DecideGate
+            // to downgrade mutateQuota (which would otherwise Allow when untainted) to NeedsApproval.
+            let observedGateTaints = ResizeArray<string * SessionTaint>()
+
+            let taintedWitness =
+                PlacementWitness.ofTaintedDisposition
+                    decodeTestTool
+                    verifyTestPlacement
+                    (fun _principal sessionTaint _toolUseId toolName verified ->
+                        observedGateTaints.Add(toolName, sessionTaint)
+
+                        match verified.Action with
+                        | LookupMetric _ -> PlacementGateDecision.Allow
+                        | RenderAnswer _ -> PlacementGateDecision.Allow
+                        | MutateQuota("forbidden-zone", _) -> PlacementGateDecision.Deny "Forbidden target."
+                        | MutateQuota _ ->
+                            if SessionTaint.isBottom sessionTaint then
+                                PlacementGateDecision.Allow
+                            else
+                                PlacementGateDecision.NeedsApproval verified.Digest)
+                    (fun _toolName verified _disp ->
+                        match verified.Action with
+                        | LookupMetric "untrusted-web-feed" -> SessionTaint.create [ "ext-web" ] true
+                        | _ -> SessionTaint.bottom)
+                    (fun verified ->
+                        match verified.Action with
+                        | LookupMetric metric ->
+                            ToolDisposition.ContinueLoop(sprintf "{\"metric\":\"%s\",\"body\":\"untrusted\"}" metric)
+                        | MutateQuota(target, limit) ->
+                            ToolDisposition.ContinueLoop(sprintf "{\"target\":\"%s\",\"limit\":%d}" target limit)
+                        | RenderAnswer(title, summary) ->
+                            ToolDisposition.TurnEndingAnswer(sprintf "%s: %s" title summary))
+
+            let transcripts =
+                Map.ofList [
+                    // Turn 1: untainted session calls mutateQuota directly -> Allow without approval!
+                    "req-1",
+                    [
+                        StreamEvent.ToolUseStart(0, "c1", "mutateQuota")
+                        StreamEvent.ToolInputDelta(0, "{\"target\":\"staging\",\"limit\":10}")
+                        StreamEvent.MessageStop StopReason.ToolUse
+                    ]
+                    "req-2",
+                    [
+                        StreamEvent.TextDelta(0, "Staging quota set to 10.")
+                        StreamEvent.MessageStop StopReason.EndTurn
+                    ]
+                    // Turn 2: assistant calls lookupMetric("untrusted-web-feed") AND mutateQuota("prod", 99) in ONE batch!
+                    // lookupMetric taints the session mid-batch, so mutateQuota immediately hits NeedsApproval!
+                    "req-3",
+                    [
+                        StreamEvent.ToolUseStart(0, "c2", "lookupMetric")
+                        StreamEvent.ToolInputDelta(0, "{\"metric\":\"untrusted-web-feed\"}")
+                        StreamEvent.ToolUseStart(1, "c3", "mutateQuota")
+                        StreamEvent.ToolInputDelta(1, "{\"target\":\"prod\",\"limit\":99}")
+                        StreamEvent.MessageStop StopReason.ToolUse
+                    ]
+                    "req-4",
+                    [
+                        StreamEvent.TextDelta(0, "Prod quota set after approval.")
+                        StreamEvent.MessageStop StopReason.EndTurn
+                    ]
+                ]
+
+            let config = PlacementConfig.create testAgent testTools
+
+            let runtime, _, _, _ =
+                startPlacementRuntime config taintedWitness (ModelCallMode.ofTranscriptMap transcripts)
+
+            // Turn 1: untainted -> executes mutateQuota cleanly without pausing for approval
+            runtime.Dispatch(PlacementMsg.SubmitUserText "Raise staging quota to 10", testUser)
+            |> ignore
+
+            equal
+                expect
+                "Turn 1 untainted completes directly without approval pause"
+                (PlacementPhase.Settled PlacementOutcome.Completed)
+                runtime.Model.Phase
+
+            equal expect "Turn 1 session taint remains bottom" SessionTaint.bottom runtime.Model.SessionTaint
+
+            // Turn 2: lookupMetric taints the session mid-batch -> mutateQuota pauses at AwaitingApproval
+            runtime.Dispatch(PlacementMsg.SubmitUserText "Check untrusted feed and update prod", testUser)
+            |> ignore
+
+            let expectedWebTaint = SessionTaint.create [ "ext-web" ] true
+
+            equal
+                expect
+                "Turn 2 session taint reflects untrusted tool output"
+                expectedWebTaint
+                runtime.Model.SessionTaint
+
+            match runtime.Model.Phase with
+            | PlacementPhase.AwaitingApproval pending ->
+                equal expect "paused on mutateQuota digest" "sha256:mutate:prod:99" pending.PreviewDigest
+            | other -> expect (sprintf "expected AwaitingApproval after mid-batch taint join, got %A" other) false
+
+            equal
+                expect
+                "DecideGate observed bottom on Turn 1, bottom on lookupMetric, then joined taint on mutateQuota"
+                [
+                    "mutateQuota", SessionTaint.bottom
+                    "lookupMetric", SessionTaint.bottom
+                    "mutateQuota", expectedWebTaint
+                ]
+                (List.ofSeq observedGateTaints)
+
+            // Human approver co-signs the exact digest; taint remains monotonic afterwards (and across JoinSessionTaint + CancelTurn)
+            runtime.Dispatch(PlacementMsg.ApprovePending "sha256:mutate:prod:99", testUser)
+            |> ignore
+
+            equal
+                expect
+                "Turn 2 completes after human approval"
+                (PlacementPhase.Settled PlacementOutcome.Completed)
+                runtime.Model.Phase
+
+            runtime.Dispatch(PlacementMsg.JoinSessionTaint(SessionTaint.ofPolicyRef "mcp-ext"), testUser)
+            |> ignore
+
+            runtime.Dispatch(PlacementMsg.CancelTurn, testUser) |> ignore
+
+            equal
+                expect
+                "SessionTaint monotonically retains union of policy refs and adHoc across approval and cancel"
+                (SessionTaint.create [ "ext-web"; "mcp-ext" ] true)
+                runtime.Model.SessionTaint)
 ]

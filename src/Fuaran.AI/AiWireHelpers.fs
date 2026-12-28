@@ -64,6 +64,44 @@ module internal AiWireHelpers =
 
     let tryInt (name: string) (doc: JDoc) : int option = tryField name doc |> Option.bind asInt
 
+    let tryFloat (name: string) (doc: JDoc) : float option =
+        tryField name doc |> Option.bind asFloat
+
+    let stripField (name: string) (doc: JDoc) : JDoc =
+        match doc with
+        | DObj fields -> DObj(fields |> List.filter (fun (k, _) -> k <> name))
+        | other -> other
+
+    let tryParseDataUrl (rawUrl: string) : ImageSource option =
+        if
+            isNull rawUrl
+            || not (rawUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        then
+            None
+        else
+            let marker = ";base64,"
+            let idx = rawUrl.IndexOf(marker, StringComparison.OrdinalIgnoreCase)
+
+            if idx > 5 then
+                let mediaType = rawUrl.Substring(5, idx - 5)
+                let data = rawUrl.Substring(idx + marker.Length)
+
+                if String.IsNullOrWhiteSpace mediaType then
+                    None
+                else
+                    Some(ImageSource.Base64(mediaType, data))
+            else
+                None
+
+    let parseJsonArguments (context: string) (rawArgs: string) : Result<JDoc, ProviderError> =
+        if String.IsNullOrWhiteSpace rawArgs then
+            Ok(DObj [])
+        else
+            match JDoc.read Codec.defaultLimits rawArgs with
+            | Ok parsed -> Ok parsed
+            | Error _ ->
+                Error(ProviderError.PermanentClient(400, context + ": tool-call arguments must be valid JSON text."))
+
     let writeCompact (doc: JDoc) : string =
         match JDoc.tryWrite doc with
         | Ok text -> text

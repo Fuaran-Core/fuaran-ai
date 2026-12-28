@@ -338,10 +338,72 @@ let cases (host: RepoHost) : Case list = [
                             (Gemini.readEmbeddingResponse "gemini-embedding-001" doc)
 
                     expect (entry.Id + " non-empty Gemini embedding vectors") (not emb.Vectors.IsEmpty)
-                | "vendor_request", _ ->
-                    match doc with
-                    | DObj fields -> expect (entry.Id + " vendor_request is non-empty object") (not fields.IsEmpty)
-                    | _ -> expect (entry.Id + " vendor_request must be JSON object") false
+                | "vendor_request", "anthropic_messages" ->
+                    let decoded = ok (entry.Id + " Anthropic.readRequest") (Anthropic.readRequest doc)
+
+                    let reEncoded =
+                        ok (entry.Id + " Anthropic.buildRequest") (Anthropic.buildRequest decoded)
+
+                    let reWritten =
+                        ok (entry.Id + " Anthropic re-encode write") (JDoc.tryWrite reEncoded)
+
+                    equal expect (entry.Id + " Anthropic wire request round-trip") written reWritten
+
+                    let decodedAgain =
+                        ok (entry.Id + " Anthropic.readRequest second pass") (Anthropic.readRequest reEncoded)
+
+                    equal expect (entry.Id + " Anthropic CallRequest stability") decoded decodedAgain
+                | "vendor_request", "openai_chat_completions" ->
+                    let decoded = ok (entry.Id + " OpenAIChat.readRequest") (OpenAIChat.readRequest doc)
+
+                    let reEncoded =
+                        ok (entry.Id + " OpenAIChat.buildRequest") (OpenAIChat.buildRequest decoded)
+
+                    let reWritten =
+                        ok (entry.Id + " OpenAIChat re-encode write") (JDoc.tryWrite reEncoded)
+
+                    equal expect (entry.Id + " OpenAIChat wire request round-trip") written reWritten
+
+                    let decodedAgain =
+                        ok (entry.Id + " OpenAIChat.readRequest second pass") (OpenAIChat.readRequest reEncoded)
+
+                    equal expect (entry.Id + " OpenAIChat CallRequest stability") decoded decodedAgain
+                | "vendor_request", "openai_responses" ->
+                    let decoded =
+                        ok (entry.Id + " OpenAIResponses.readRequest") (OpenAIResponses.readRequest doc)
+
+                    let reEncoded =
+                        ok (entry.Id + " OpenAIResponses.buildRequest") (OpenAIResponses.buildRequest decoded)
+
+                    let reWritten =
+                        ok (entry.Id + " OpenAIResponses re-encode write") (JDoc.tryWrite reEncoded)
+
+                    equal expect (entry.Id + " OpenAIResponses wire request round-trip") written reWritten
+
+                    let decodedAgain =
+                        ok
+                            (entry.Id + " OpenAIResponses.readRequest second pass")
+                            (OpenAIResponses.readRequest reEncoded)
+
+                    equal expect (entry.Id + " OpenAIResponses CallRequest stability") decoded decodedAgain
+                | "vendor_request", "gemini_generate_content" ->
+                    let decoded =
+                        ok (entry.Id + " Gemini.readRequestWith") (Gemini.readRequestWith (Some "gemini-2.5-pro") doc)
+
+                    let reEncoded =
+                        ok
+                            (entry.Id + " Gemini.buildRequestWith")
+                            (Gemini.buildRequestWith (Some "gemini-2.5-pro") false decoded)
+
+                    let reWritten = ok (entry.Id + " Gemini re-encode write") (JDoc.tryWrite reEncoded)
+                    equal expect (entry.Id + " Gemini wire request round-trip") written reWritten
+
+                    let decodedAgain =
+                        ok
+                            (entry.Id + " Gemini.readRequestWith second pass")
+                            (Gemini.readRequestWith (Some "gemini-2.5-pro") reEncoded)
+
+                    equal expect (entry.Id + " Gemini CallRequest stability") decoded decodedAgain
                 | otherKind, otherSurface ->
                     expect
                         (sprintf "unhandled capture kind '%s' on surface '%s' (%s)" otherKind otherSurface entry.Id)

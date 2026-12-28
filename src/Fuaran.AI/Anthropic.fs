@@ -285,6 +285,397 @@ module Anthropic =
     /// Build a streaming Anthropic `/v1/messages` request payload (`"stream": true`).
     let buildStreamRequest (request: CallRequest) : Result<JDoc, ProviderError> = buildRequestWith None true request
 
+    let private tryExtractCacheHint (target: CacheTarget) (doc: JDoc) : CacheHint option =
+        match tryField "cache_control" doc with
+        | Some(DObj _ as cc) ->
+            let ttlOpt =
+                match tryStr "ttl" cc with
+                | Some "1h" -> Some 3600
+                | _ -> None
+
+            Some {
+                Target = target
+                Scope = CacheScope.Shared
+                TtlSeconds = ttlOpt
+            }
+        | _ -> None
+
+    let private decodeRequestImageSource (sourceDoc: JDoc) : ImageSource =
+        match tryStr "type" sourceDoc with
+        | Some "base64" ->
+            match tryStr "media_type" sourceDoc, tryStr "data" sourceDoc with
+            | Some mediaType, Some data -> ImageSource.Base64(mediaType, data)
+            | _ -> ImageSource.Unknown sourceDoc
+        | Some "url" ->
+            match tryStr "url" sourceDoc with
+            | Some url -> ImageSource.Url(None, url)
+            | None -> ImageSource.Unknown sourceDoc
+        | _ -> ImageSource.Unknown sourceDoc
+
+    let private decodeRequestToolResultContent (contentOpt: JDoc option) : ToolResultContent =
+        match contentOpt with
+        | None
+        | Some DNull -> ToolResultContent.Text ""
+        | Some(DStr text) -> ToolResultContent.Text text
+        | Some(DArr parts as rawArr) ->
+            let textParts =
+                parts
+                |> List.choose (fun item ->
+                    if tryStr "type" item = Some "text" then
+                        tryStr "text" item
+                    else
+                        None)
+
+            if not parts.IsEmpty && textParts.Length = parts.Length then
+                ToolResultContent.Text(String.concat "\n" textParts)
+            else
+                ToolResultContent.Unknown rawArr
+        | Some(DObj _ as objDoc) -> ToolResultContent.Json objDoc
+        | Some other -> ToolResultContent.Unknown other
+
+    let private decodeRequestContentBlock
+        (toolNames: Map<string, string>)
+        (rawBlock: JDoc)
+        : Result<ContentBlock * Map<string, string>, ProviderError> =
+        let blockDoc = stripField "cache_control" rawBlock
+
+        match blockDoc with
+        | DObj _ ->
+            match tryStr "type" blockDoc with
+            | Some "text" ->
+                match tryStr "text" blockDoc with
+                | Some text -> Ok(ContentBlock.Text text, toolNames)
+                | None ->
+                    Error(
+                        ProviderError.PermanentClient(
+                            400,
+                            "Anthropic request text block is missing string field 'text'."
+                        )
+                    )
+            | Some "image" ->
+                match tryField "source" blockDoc with
+                | Some srcDoc -> Ok(ContentBlock.Image(decodeRequestImageSource srcDoc), toolNames)
+                | None ->
+                    Error(
+                        ProviderError.PermanentClient(
+                            400,
+                            "Anthropic request image block is missing object field 'source'."
+                        )
+                    )
+            | Some "tool_use" ->
+                match tryStr "id" blockDoc, tryStr "name" blockDoc with
+                | Some id, Some name when not (String.IsNullOrWhiteSpace id) && not (String.IsNullOrWhiteSpace name) ->
+                    let inputDoc = tryField "input" blockDoc |> Option.defaultValue (DObj [])
+                    Ok(ContentBlock.ToolUse(id, name, inputDoc), Map.add id name toolNames)
+                | _ ->
+                    Error(
+                        ProviderError.PermanentClient(
+                            400,
+                            "Anthropic request tool_use block requires non-empty 'id' and 'name' strings."
+                        )
+                    )
+            | Some "tool_result" ->
+                match tryStr "tool_use_id" blockDoc with
+                | Some toolUseId when not (String.IsNullOrWhiteSpace toolUseId) ->
+                    let content = decodeRequestToolResultContent (tryField "content" blockDoc)
+                    let isError = tryBool "is_error" blockDoc |> Option.defaultValue false
+                    let resolvedName = Map.tryFind toolUseId toolNames
+                    Ok(ContentBlock.ToolResult(toolUseId, resolvedName, content, isError), toolNames)
+                | _ ->
+                    Error(
+                        ProviderError.PermanentClient(
+                            400,
+                            "Anthropic request tool_result block requires non-empty 'tool_use_id'."
+                        )
+                    )
+            | Some "thinking" ->
+                let text = tryStr "thinking" blockDoc |> Option.defaultValue ""
+                let sigOpt = tryStr "signature" blockDoc
+                Ok(ContentBlock.Thinking(text, sigOpt), toolNames)
+            | Some "redacted_thinking" ->
+                match tryStr "data" blockDoc with
+                | Some data -> Ok(ContentBlock.RedactedThinking data, toolNames)
+                | None ->
+                    Error(
+                        ProviderError.PermanentClient(
+                            400,
+                            "Anthropic request redacted_thinking block requires string field 'data'."
+                        )
+                    )
+            | _ -> Ok(ContentBlock.Unknown blockDoc, toolNames)
+        | _ -> Error(ProviderError.PermanentClient(400, "Anthropic request content block must be a JSON object."))
+
+    let private decodeRequestToolDefinition (rawTool: JDoc) : Result<ToolDefinition, ProviderError> =
+        let toolDoc = stripField "cache_control" rawTool
+
+        match tryStr "name" toolDoc, tryField "input_schema" toolDoc with
+        | Some name, Some schema when not (String.IsNullOrWhiteSpace name) ->
+            Ok {
+                Name = name
+                Description = tryStr "description" toolDoc |> Option.defaultValue ""
+                InputSchema = schema
+                Strict = tryBool "strict" toolDoc
+            }
+        | _ ->
+            Error(
+                ProviderError.PermanentClient(
+                    400,
+                    "Anthropic tool definition requires non-empty 'name' and 'input_schema'."
+                )
+            )
+
+    let private decodeRequestToolChoice (choiceDoc: JDoc) : ToolChoice =
+        match tryStr "type" choiceDoc with
+        | Some "auto" -> ToolChoice.Auto
+        | Some "any" -> ToolChoice.Any
+        | Some "none" -> ToolChoice.None
+        | Some "tool" ->
+            match tryStr "name" choiceDoc with
+            | Some toolName when not (String.IsNullOrWhiteSpace toolName) -> ToolChoice.Specific toolName
+            | _ -> ToolChoice.Unknown choiceDoc
+        | _ -> ToolChoice.Unknown choiceDoc
+
+    let private decodeRequestThinking (thinkingDoc: JDoc) : Result<ThinkingMode, ProviderError> =
+        match tryStr "type" thinkingDoc with
+        | Some "disabled" -> Ok ThinkingMode.Disabled
+        | Some "adaptive" -> Ok ThinkingMode.Adaptive
+        | Some "enabled" ->
+            match tryInt "budget_tokens" thinkingDoc with
+            | Some budget when budget > 0 -> Ok(ThinkingMode.Budgeted budget)
+            | _ ->
+                Error(
+                    ProviderError.PermanentClient(
+                        400,
+                        "Anthropic 'thinking.type = enabled' requires a positive integer 'budget_tokens'."
+                    )
+                )
+        | _ -> Ok(ThinkingMode.Unknown thinkingDoc)
+
+    let private decodeRequestOutputFormat (formatDoc: JDoc) : OutputConstraint =
+        match tryStr "type" formatDoc with
+        | Some "json_object" -> OutputConstraint.JsonObject
+        | Some "json_schema" ->
+            match tryStr "name" formatDoc, tryField "schema" formatDoc with
+            | Some name, Some schema when not (String.IsNullOrWhiteSpace name) ->
+                let descOpt = tryStr "description" formatDoc
+                let strict = tryBool "strict" formatDoc |> Option.defaultValue false
+                OutputConstraint.JsonSchema(name, descOpt, schema, strict)
+            | _ -> OutputConstraint.Unknown formatDoc
+        | _ -> OutputConstraint.Unknown formatDoc
+
+    /// Decode an outbound Anthropic `/v1/messages` request payload back into a typed `CallRequest`.
+    let readRequest (doc: JDoc) : Result<CallRequest, ProviderError> =
+        match doc with
+        | DObj _ ->
+            match tryStr "model" doc with
+            | None -> Error(ProviderError.PermanentClient(400, "Anthropic request is missing required 'model' string."))
+            | Some rawModel when String.IsNullOrWhiteSpace rawModel ->
+                Error(ProviderError.PermanentClient(400, "Anthropic request 'model' must be non-empty."))
+            | Some rawModel ->
+                let maxTokensRes =
+                    match tryField "max_tokens" doc with
+                    | None
+                    | Some DNull -> Ok None
+                    | Some mtDoc ->
+                        match asInt mtDoc with
+                        | Some n when n > 0 -> Ok(Some n)
+                        | _ ->
+                            Error(
+                                ProviderError.PermanentClient(
+                                    400,
+                                    "Anthropic request 'max_tokens' must be a positive integer."
+                                )
+                            )
+
+                let systemRes =
+                    match tryField "system" doc with
+                    | None
+                    | Some DNull -> Ok([], [])
+                    | Some(DStr s) -> Ok([ ContentBlock.Text s ], [])
+                    | Some(DArr sysItems) ->
+                        let rec loop idx accBlocks accHints names rem =
+                            match rem with
+                            | [] -> Ok(List.rev accBlocks, List.rev accHints)
+                            | item :: rest ->
+                                let nextHints =
+                                    match tryExtractCacheHint (CacheTarget.SystemBlock idx) item with
+                                    | Some h -> h :: accHints
+                                    | None -> accHints
+
+                                match decodeRequestContentBlock names item with
+                                | Error err -> Error err
+                                | Ok(blk, nextNames) -> loop (idx + 1) (blk :: accBlocks) nextHints nextNames rest
+
+                        loop 0 [] [] Map.empty sysItems
+                    | Some _ ->
+                        Error(
+                            ProviderError.PermanentClient(
+                                400,
+                                "Anthropic request 'system' must be a string or an array of content blocks."
+                            )
+                        )
+
+                let messagesRes =
+                    match tryField "messages" doc with
+                    | Some(DArr rawMsgs) ->
+                        let rec loopMsg msgIdx accMsgs accHints names remMsgs =
+                            match remMsgs with
+                            | [] -> Ok(List.rev accMsgs, List.rev accHints)
+                            | msgDoc :: restMsgs ->
+                                match tryStr "role" msgDoc, tryField "content" msgDoc with
+                                | None, _ ->
+                                    Error(
+                                        ProviderError.PermanentClient(
+                                            400,
+                                            "Anthropic request message is missing 'role' string."
+                                        )
+                                    )
+                                | Some roleStr, Some(DStr text) ->
+                                    let msg: Message = {
+                                        Role = MessageRole.ofWire roleStr
+                                        Content = [ ContentBlock.Text text ]
+                                    }
+
+                                    loopMsg (msgIdx + 1) (msg :: accMsgs) accHints names restMsgs
+                                | Some roleStr, Some(DArr rawBlocks) ->
+                                    let rec loopBlk blkIdx accBlks innerHints innerNames remBlks =
+                                        match remBlks with
+                                        | [] -> Ok(List.rev accBlks, innerHints, innerNames)
+                                        | blkItem :: restBlks ->
+                                            let nextHints =
+                                                match
+                                                    tryExtractCacheHint
+                                                        (CacheTarget.MessageBlock(msgIdx, blkIdx))
+                                                        blkItem
+                                                with
+                                                | Some h -> h :: innerHints
+                                                | None -> innerHints
+
+                                            match decodeRequestContentBlock innerNames blkItem with
+                                            | Error err -> Error err
+                                            | Ok(blk, nextNames) ->
+                                                loopBlk (blkIdx + 1) (blk :: accBlks) nextHints nextNames restBlks
+
+                                    match loopBlk 0 [] accHints names rawBlocks with
+                                    | Error err -> Error err
+                                    | Ok(blocks, nextHints, nextNames) ->
+                                        let msg: Message = {
+                                            Role = MessageRole.ofWire roleStr
+                                            Content = blocks
+                                        }
+
+                                        loopMsg (msgIdx + 1) (msg :: accMsgs) nextHints nextNames restMsgs
+                                | _ ->
+                                    Error(
+                                        ProviderError.PermanentClient(
+                                            400,
+                                            "Anthropic request message 'content' must be a string or an array of blocks."
+                                        )
+                                    )
+
+                        loopMsg 0 [] [] Map.empty rawMsgs
+                    | _ ->
+                        Error(
+                            ProviderError.PermanentClient(
+                                400,
+                                "Anthropic request is missing required 'messages' array."
+                            )
+                        )
+
+                let toolsRes =
+                    match tryField "tools" doc with
+                    | None
+                    | Some DNull -> Ok([], [])
+                    | Some(DArr rawTools) ->
+                        let toolHints =
+                            match List.tryLast rawTools with
+                            | Some lastTool -> tryExtractCacheHint CacheTarget.Tools lastTool |> Option.toList
+                            | None -> []
+
+                        mapResultList decodeRequestToolDefinition rawTools
+                        |> Result.map (fun defs -> defs, toolHints)
+                    | Some _ ->
+                        Error(ProviderError.PermanentClient(400, "Anthropic request 'tools' must be a JSON array."))
+
+                let thinkingRes =
+                    match tryField "thinking" doc with
+                    | None
+                    | Some DNull -> Ok None
+                    | Some tDoc -> decodeRequestThinking tDoc |> Result.map Some
+
+                let stopRes =
+                    match tryField "stop_sequences" doc with
+                    | None
+                    | Some DNull -> Ok []
+                    | Some(DArr items) ->
+                        if items |> List.forall (fun x -> Option.isSome (asString x)) then
+                            Ok(items |> List.choose asString)
+                        else
+                            Error(
+                                ProviderError.PermanentClient(
+                                    400,
+                                    "Anthropic request 'stop_sequences' entries must be strings."
+                                )
+                            )
+                    | Some _ ->
+                        Error(
+                            ProviderError.PermanentClient(
+                                400,
+                                "Anthropic request 'stop_sequences' must be an array of strings."
+                            )
+                        )
+
+                match maxTokensRes, systemRes, messagesRes, toolsRes, thinkingRes, stopRes with
+                | Error err, _, _, _, _, _ -> Error err
+                | _, Error err, _, _, _, _ -> Error err
+                | _, _, Error err, _, _, _ -> Error err
+                | _, _, _, Error err, _, _ -> Error err
+                | _, _, _, _, Error err, _ -> Error err
+                | _, _, _, _, _, Error err -> Error err
+                | Ok maxTokOpt,
+                  Ok(sysBlocks, sysHints),
+                  Ok(msgs, msgHints),
+                  Ok(tools, toolHints),
+                  Ok thinkingOpt,
+                  Ok stopSeqs ->
+                    let outputCfgOpt = tryField "output_config" doc
+
+                    let effortOpt =
+                        outputCfgOpt |> Option.bind (tryStr "effort") |> Option.map EffortLevel.ofWire
+
+                    let responseSchemaOpt =
+                        outputCfgOpt
+                        |> Option.bind (tryField "format")
+                        |> Option.map decodeRequestOutputFormat
+
+                    let toolChoiceOpt = tryField "tool_choice" doc |> Option.map decodeRequestToolChoice
+
+                    let tempOpt = tryFloat "temperature" doc
+
+                    let options: CallOptions = {
+                        Model = Some(rawModel.Trim())
+                        MaxTokens = maxTokOpt
+                        Temperature = tempOpt
+                        Effort = effortOpt
+                        Thinking = thinkingOpt
+                        CacheHints = sysHints @ msgHints @ toolHints
+                        ToolChoice = toolChoiceOpt
+                        ResponseSchema = responseSchemaOpt
+                        StopSequences = stopSeqs
+                    }
+
+                    Ok {
+                        System = sysBlocks
+                        Messages = msgs
+                        Tools = tools
+                        Options = options
+                    }
+        | _ -> Error(ProviderError.PermanentClient(400, "Anthropic request payload must be a JSON object."))
+
+    /// Parse an outbound Anthropic `/v1/messages` JSON text body into a typed `CallRequest`.
+    let readRequestJson (json: string) : Result<CallRequest, ProviderError> =
+        readDoc "Anthropic request" json |> Result.bind readRequest
+
     let private mapStopReason (hasToolUse: bool) (rawOpt: string option) : StopReason =
         match rawOpt with
         | Some "end_turn" -> StopReason.EndTurn

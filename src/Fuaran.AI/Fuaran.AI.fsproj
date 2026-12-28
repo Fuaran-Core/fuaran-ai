@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Blocks.fs" />
+    <Compile Include="SessionTaint.fs" />
     <Compile Include="Outcomes.fs" />
     <Compile Include="Options.fs" />
     <Compile Include="Capabilities.fs" />

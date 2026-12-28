@@ -315,6 +315,397 @@ module Gemini =
     /// Build a Gemini `streamGenerateContent` JSON request payload.
     let buildStreamRequest (request: CallRequest) : Result<JDoc, ProviderError> = buildRequestWith None true request
 
+    let private decodeRequestRole (roleOpt: string option) : MessageRole =
+        match roleOpt with
+        | None
+        | Some "user" -> MessageRole.User
+        | Some "model" -> MessageRole.Assistant
+        | Some other -> MessageRole.Unknown other
+
+    let private decodeRequestToolResultResponse (respOpt: JDoc option) : ToolResultContent * bool =
+        match respOpt with
+        | None
+        | Some DNull -> ToolResultContent.Text "", false
+        | Some(DObj fields as objDoc) ->
+            let isError = tryBool "is_error" objDoc |> Option.defaultValue false
+
+            let nonErrFields =
+                if isError then
+                    fields |> List.filter (fun (k, _) -> k <> "is_error")
+                else
+                    fields
+
+            match nonErrFields with
+            | [ ("output", DStr text) ] when not isError -> ToolResultContent.Text text, false
+            | [ ("error", DStr text) ] when isError -> ToolResultContent.Text text, true
+            | [ ("result", innerVal) ] when
+                (match innerVal with
+                 | DObj _ -> false
+                 | _ -> true)
+                ->
+                ToolResultContent.Json innerVal, isError
+            | _ -> ToolResultContent.Json(DObj nonErrFields), isError
+        | Some other -> ToolResultContent.Unknown other, false
+
+    let private decodeRequestToolConfig (toolCfgDoc: JDoc) : ToolChoice =
+        match tryField "functionCallingConfig" toolCfgDoc with
+        | Some fcObj ->
+            match tryStr "mode" fcObj with
+            | Some "AUTO" -> ToolChoice.Auto
+            | Some "NONE" -> ToolChoice.None
+            | Some "ANY" ->
+                match tryField "allowedFunctionNames" fcObj |> Option.bind asArray with
+                | Some [ DStr singleName ] when not (String.IsNullOrWhiteSpace singleName) ->
+                    ToolChoice.Specific singleName
+                | Some _ -> ToolChoice.Unknown toolCfgDoc
+                | None -> ToolChoice.Any
+            | _ -> ToolChoice.Unknown toolCfgDoc
+        | None -> ToolChoice.Unknown toolCfgDoc
+
+    let private decodeRequestThinkingConfig (thinkDoc: JDoc) : Result<ThinkingMode, ProviderError> =
+        match tryField "thinkingBudget" thinkDoc, tryBool "includeThoughts" thinkDoc with
+        | Some bDoc, Some false ->
+            match asInt bDoc with
+            | Some 0 -> Ok ThinkingMode.Disabled
+            | Some n when n > 0 -> Ok(ThinkingMode.Budgeted n)
+            | _ ->
+                Error(
+                    ProviderError.PermanentClient(
+                        400,
+                        "Gemini 'thinkingConfig.thinkingBudget' must be a non-negative integer."
+                    )
+                )
+        | Some bDoc, _ ->
+            match asInt bDoc with
+            | Some 0 -> Ok ThinkingMode.Disabled
+            | Some n when n > 0 -> Ok(ThinkingMode.Budgeted n)
+            | _ ->
+                Error(
+                    ProviderError.PermanentClient(
+                        400,
+                        "Gemini 'thinkingConfig.thinkingBudget' must be a non-negative integer."
+                    )
+                )
+        | None, Some true -> Ok ThinkingMode.Adaptive
+        | None, Some false -> Ok ThinkingMode.Disabled
+        | None, None -> Ok(ThinkingMode.Unknown thinkDoc)
+
+    let private decodeRequestTools (toolsDoc: JDoc) : Result<ToolDefinition list, ProviderError> =
+        match toolsDoc with
+        | DArr toolGroups ->
+            let decls = ResizeArray<ToolDefinition>()
+
+            let rec loopGroups rem =
+                match rem with
+                | [] -> Ok(List.ofSeq decls)
+                | grp :: rest ->
+                    match tryField "functionDeclarations" grp with
+                    | None
+                    | Some DNull -> loopGroups rest
+                    | Some(DArr rawDecls) ->
+                        let rec loopDecls remDecls =
+                            match remDecls with
+                            | [] -> loopGroups rest
+                            | d :: dRest ->
+                                match tryStr "name" d with
+                                | Some name when not (String.IsNullOrWhiteSpace name) ->
+                                    decls.Add {
+                                        Name = name
+                                        Description = tryStr "description" d |> Option.defaultValue ""
+                                        InputSchema = tryField "parameters" d |> Option.defaultValue (DObj [])
+                                        Strict = None
+                                    }
+
+                                    loopDecls dRest
+                                | _ ->
+                                    Error(
+                                        ProviderError.PermanentClient(
+                                            400,
+                                            "Gemini functionDeclaration requires non-empty 'name'."
+                                        )
+                                    )
+
+                        loopDecls rawDecls
+                    | Some _ ->
+                        Error(
+                            ProviderError.PermanentClient(400, "Gemini tool 'functionDeclarations' must be an array.")
+                        )
+
+            loopGroups toolGroups
+        | _ -> Error(ProviderError.PermanentClient(400, "Gemini request 'tools' must be a JSON array."))
+
+    /// Decode an outbound Gemini `generateContent` / `streamGenerateContent` request payload back into a typed `CallRequest`,
+    /// accepting an optional `endpointModel` extracted from the `/v1beta/models/<model>:generateContent` URL path.
+    let readRequestWith (endpointModel: string option) (doc: JDoc) : Result<CallRequest, ProviderError> =
+        match doc with
+        | DObj _ ->
+            let mutable nextCallOrdinal = 0
+            let mutable pendingCallsByName = Map.empty<string, string list>
+
+            let decodeParts (rawParts: JDoc list) : Result<ContentBlock list, ProviderError> =
+                let acc = ResizeArray<ContentBlock>()
+
+                let rec loop rem =
+                    match rem with
+                    | [] -> Ok(List.ofSeq acc)
+                    | part :: rest ->
+                        match part with
+                        | DObj _ ->
+                            match tryField "functionCall" part with
+                            | Some fcObj ->
+                                match tryStr "name" fcObj with
+                                | Some fnName when not (String.IsNullOrWhiteSpace fnName) ->
+                                    let argsDoc = tryField "args" fcObj |> Option.defaultValue (DObj [])
+                                    let sigOpt = tryStr "thoughtSignature" part
+
+                                    let callId =
+                                        match tryStr "id" fcObj with
+                                        | Some explicitId when not (String.IsNullOrWhiteSpace explicitId) -> explicitId
+                                        | _ ->
+                                            let minted = toolIdWithThoughtSignature nextCallOrdinal fnName sigOpt
+                                            nextCallOrdinal <- nextCallOrdinal + 1
+                                            minted
+
+                                    let existingQueue = Map.tryFind fnName pendingCallsByName |> Option.defaultValue []
+
+                                    pendingCallsByName <- Map.add fnName (existingQueue @ [ callId ]) pendingCallsByName
+                                    acc.Add(ContentBlock.ToolUse(callId, fnName, argsDoc))
+                                    loop rest
+                                | _ ->
+                                    Error(
+                                        ProviderError.PermanentClient(
+                                            400,
+                                            "Gemini 'functionCall' part requires non-empty 'name'."
+                                        )
+                                    )
+                            | None ->
+                                match tryField "functionResponse" part with
+                                | Some frObj ->
+                                    match tryStr "name" frObj with
+                                    | Some fnName when not (String.IsNullOrWhiteSpace fnName) ->
+                                        let callId =
+                                            match tryStr "id" frObj with
+                                            | Some explicitId when not (String.IsNullOrWhiteSpace explicitId) ->
+                                                explicitId
+                                            | _ ->
+                                                match Map.tryFind fnName pendingCallsByName with
+                                                | Some(headId :: tailIds) ->
+                                                    pendingCallsByName <- Map.add fnName tailIds pendingCallsByName
+                                                    headId
+                                                | _ -> sprintf "gemini_response_%s" fnName
+
+                                        let content, isErr = decodeRequestToolResultResponse (tryField "response" frObj)
+
+                                        acc.Add(ContentBlock.ToolResult(callId, Some fnName, content, isErr))
+                                        loop rest
+                                    | _ ->
+                                        Error(
+                                            ProviderError.PermanentClient(
+                                                400,
+                                                "Gemini 'functionResponse' part requires non-empty 'name'."
+                                            )
+                                        )
+                                | None ->
+                                    if tryBool "thought" part = Some true then
+                                        let txt = tryStr "text" part |> Option.defaultValue ""
+                                        let sigOpt = tryStr "thoughtSignature" part
+
+                                        let thinkBlk =
+                                            match txt, sigOpt with
+                                            | "", Some s when not (String.IsNullOrEmpty s) ->
+                                                ContentBlock.RedactedThinking s
+                                            | t, sOpt -> ContentBlock.Thinking(t, sOpt)
+
+                                        acc.Add thinkBlk
+                                        loop rest
+                                    else
+                                        match tryField "inlineData" part with
+                                        | Some inObj ->
+                                            match tryStr "mimeType" inObj, tryStr "data" inObj with
+                                            | Some mt, Some d ->
+                                                acc.Add(ContentBlock.Image(ImageSource.Base64(mt, d)))
+                                                loop rest
+                                            | _ ->
+                                                acc.Add(ContentBlock.Image(ImageSource.Unknown part))
+                                                loop rest
+                                        | None ->
+                                            match tryField "fileData" part with
+                                            | Some fdObj ->
+                                                match tryStr "fileUri" fdObj with
+                                                | Some uri ->
+                                                    let mtOpt = tryStr "mimeType" fdObj
+                                                    acc.Add(ContentBlock.Image(ImageSource.Url(mtOpt, uri)))
+                                                    loop rest
+                                                | None ->
+                                                    acc.Add(ContentBlock.Image(ImageSource.Unknown part))
+                                                    loop rest
+                                            | None ->
+                                                match tryField "text" part with
+                                                | Some(DStr t) ->
+                                                    acc.Add(ContentBlock.Text t)
+                                                    loop rest
+                                                | _ ->
+                                                    acc.Add(ContentBlock.Unknown part)
+                                                    loop rest
+                        | _ ->
+                            Error(
+                                ProviderError.PermanentClient(
+                                    400,
+                                    "Gemini request 'parts' array entries must be JSON objects."
+                                )
+                            )
+
+                loop rawParts
+
+            let systemRes =
+                match tryField "systemInstruction" doc with
+                | None
+                | Some DNull -> Ok []
+                | Some(DStr s) -> Ok [ ContentBlock.Text s ]
+                | Some sysObj ->
+                    match tryField "parts" sysObj with
+                    | Some(DArr sysParts) -> decodeParts sysParts
+                    | _ ->
+                        Error(
+                            ProviderError.PermanentClient(400, "Gemini 'systemInstruction' requires a 'parts' array.")
+                        )
+
+            let contentsRes =
+                match tryField "contents" doc with
+                | Some(DArr rawMsgs) ->
+                    rawMsgs
+                    |> mapResultList (fun msgDoc ->
+                        match tryField "parts" msgDoc with
+                        | Some(DArr rawParts) ->
+                            decodeParts rawParts
+                            |> Result.map (fun blocks -> {
+                                Role = decodeRequestRole (tryStr "role" msgDoc)
+                                Content = blocks
+                            })
+                        | _ ->
+                            Error(
+                                ProviderError.PermanentClient(
+                                    400,
+                                    "Gemini 'contents' message requires a 'parts' array."
+                                )
+                            ))
+                | _ -> Error(ProviderError.PermanentClient(400, "Gemini request is missing required 'contents' array."))
+
+            let toolsRes =
+                match tryField "tools" doc with
+                | None
+                | Some DNull -> Ok []
+                | Some tDoc -> decodeRequestTools tDoc
+
+            let genCfgOpt = tryField "generationConfig" doc
+
+            let maxTokRes =
+                match genCfgOpt |> Option.bind (tryField "maxOutputTokens") with
+                | None
+                | Some DNull -> Ok None
+                | Some mtDoc ->
+                    match asInt mtDoc with
+                    | Some n when n > 0 -> Ok(Some n)
+                    | _ ->
+                        Error(
+                            ProviderError.PermanentClient(
+                                400,
+                                "Gemini 'generationConfig.maxOutputTokens' must be a positive integer."
+                            )
+                        )
+
+            let thinkingRes =
+                match genCfgOpt |> Option.bind (tryField "thinkingConfig") with
+                | None
+                | Some DNull -> Ok None
+                | Some tDoc -> decodeRequestThinkingConfig tDoc |> Result.map Some
+
+            let stopRes =
+                match genCfgOpt |> Option.bind (tryField "stopSequences") with
+                | None
+                | Some DNull -> Ok []
+                | Some(DArr items) ->
+                    if items |> List.forall (fun x -> Option.isSome (asString x)) then
+                        Ok(items |> List.choose asString)
+                    else
+                        Error(
+                            ProviderError.PermanentClient(
+                                400,
+                                "Gemini 'generationConfig.stopSequences' entries must be strings."
+                            )
+                        )
+                | Some _ ->
+                    Error(
+                        ProviderError.PermanentClient(
+                            400,
+                            "Gemini 'generationConfig.stopSequences' must be an array of strings."
+                        )
+                    )
+
+            match systemRes, contentsRes, toolsRes, maxTokRes, thinkingRes, stopRes with
+            | Error err, _, _, _, _, _ -> Error err
+            | _, Error err, _, _, _, _ -> Error err
+            | _, _, Error err, _, _, _ -> Error err
+            | _, _, _, Error err, _, _ -> Error err
+            | _, _, _, _, Error err, _ -> Error err
+            | _, _, _, _, _, Error err -> Error err
+            | Ok sysBlocks, Ok msgs, Ok tools, Ok maxTokOpt, Ok thinkingOpt, Ok stopSeqs ->
+                let resolvedModelOpt =
+                    let candidate =
+                        tryStr "model" doc
+                        |> Option.filter (fun s -> not (String.IsNullOrWhiteSpace s))
+                        |> Option.orElse (endpointModel |> Option.filter (fun s -> not (String.IsNullOrWhiteSpace s)))
+
+                    candidate
+                    |> Option.map (fun raw ->
+                        let trimmed = raw.Trim()
+
+                        if trimmed.StartsWith("models/", StringComparison.OrdinalIgnoreCase) then
+                            trimmed.Substring 7
+                        else
+                            trimmed)
+
+                let responseSchemaOpt =
+                    match genCfgOpt with
+                    | None -> None
+                    | Some gc ->
+                        match tryStr "responseMimeType" gc, tryField "responseSchema" gc with
+                        | Some "application/json", Some schemaDoc ->
+                            Some(OutputConstraint.JsonSchema("response_schema", None, schemaDoc, false))
+                        | Some "application/json", None -> Some OutputConstraint.JsonObject
+                        | None, Some schemaDoc -> Some(OutputConstraint.Unknown schemaDoc)
+                        | _ -> None
+
+                let options: CallOptions = {
+                    Model = resolvedModelOpt
+                    MaxTokens = maxTokOpt
+                    Temperature = genCfgOpt |> Option.bind (tryFloat "temperature")
+                    Effort = None
+                    Thinking = thinkingOpt
+                    CacheHints = []
+                    ToolChoice = tryField "toolConfig" doc |> Option.map decodeRequestToolConfig
+                    ResponseSchema = responseSchemaOpt
+                    StopSequences = stopSeqs
+                }
+
+                Ok {
+                    System = sysBlocks
+                    Messages = msgs
+                    Tools = tools
+                    Options = options
+                }
+        | _ -> Error(ProviderError.PermanentClient(400, "Gemini request payload must be a JSON object."))
+
+    /// Decode an outbound Gemini `generateContent` / `streamGenerateContent` request payload back into a typed `CallRequest`.
+    let readRequest (doc: JDoc) : Result<CallRequest, ProviderError> = readRequestWith None doc
+
+    /// Parse an outbound Gemini `generateContent` JSON text body with an optional URL-extracted `endpointModel`.
+    let readRequestJsonWith (endpointModel: string option) (json: string) : Result<CallRequest, ProviderError> =
+        readDoc "Gemini request" json |> Result.bind (readRequestWith endpointModel)
+
+    /// Parse an outbound Gemini `generateContent` JSON text body into a typed `CallRequest`.
+    let readRequestJson (json: string) : Result<CallRequest, ProviderError> = readRequestJsonWith None json
+
     let private mapFinishReason (hasToolUse: bool) (rawOpt: string option) : StopReason =
         if hasToolUse then
             StopReason.ToolUse

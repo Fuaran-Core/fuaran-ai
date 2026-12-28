@@ -320,6 +320,380 @@ module OpenAIResponses =
     /// Build a streaming OpenAI `/v1/responses` request payload (`"stream": true`).
     let buildStreamRequest (request: CallRequest) : Result<JDoc, ProviderError> = buildRequestWith None true request
 
+    let private decodeRequestInputImage (partDoc: JDoc) : ImageSource =
+        match tryField "image_url" partDoc with
+        | Some(DStr rawUrl) ->
+            match tryParseDataUrl rawUrl with
+            | Some base64Src -> base64Src
+            | None -> ImageSource.Url(None, rawUrl)
+        | Some(DObj _ as imgObj) ->
+            match tryStr "url" imgObj with
+            | Some rawUrl ->
+                match tryParseDataUrl rawUrl with
+                | Some base64Src -> base64Src
+                | None -> ImageSource.Url(None, rawUrl)
+            | None -> ImageSource.Unknown partDoc
+        | _ -> ImageSource.Unknown partDoc
+
+    let private decodeRequestMessageContent (contentOpt: JDoc option) : Result<ContentBlock list, ProviderError> =
+        match contentOpt with
+        | None
+        | Some DNull -> Ok []
+        | Some(DStr s) -> Ok [ ContentBlock.Text s ]
+        | Some(DArr parts) ->
+            parts
+            |> mapResultList (fun part ->
+                match part with
+                | DObj _ ->
+                    match tryStr "type" part with
+                    | Some("input_text" | "output_text" | "text") ->
+                        match tryStr "text" part with
+                        | Some t -> Ok(ContentBlock.Text t)
+                        | None ->
+                            Error(
+                                ProviderError.PermanentClient(
+                                    400,
+                                    "OpenAI Responses text content part is missing string field 'text'."
+                                )
+                            )
+                    | Some "refusal" -> Ok(ContentBlock.Text(tryStr "refusal" part |> Option.defaultValue ""))
+                    | Some "input_image" -> Ok(ContentBlock.Image(decodeRequestInputImage part))
+                    | _ -> Ok(ContentBlock.Unknown part)
+                | _ ->
+                    Error(
+                        ProviderError.PermanentClient(
+                            400,
+                            "OpenAI Responses message content array entries must be JSON objects."
+                        )
+                    ))
+        | Some _ ->
+            Error(
+                ProviderError.PermanentClient(
+                    400,
+                    "OpenAI Responses message 'content' must be a string, null, or array of content parts."
+                )
+            )
+
+    let private decodeRequestToolOutput (outputOpt: JDoc option) : Result<ToolResultContent, ProviderError> =
+        match outputOpt with
+        | None
+        | Some DNull -> Ok(ToolResultContent.Text "")
+        | Some(DStr s) -> Ok(ToolResultContent.Text s)
+        | Some(DArr parts as rawArr) ->
+            let texts =
+                parts
+                |> List.choose (fun p ->
+                    match tryStr "type" p with
+                    | Some("input_text" | "text") -> tryStr "text" p
+                    | _ -> None)
+
+            if not parts.IsEmpty && texts.Length = parts.Length then
+                Ok(ToolResultContent.Text(String.concat "\n" texts))
+            else
+                Ok(ToolResultContent.Json rawArr)
+        | Some(DObj _ as objDoc) -> Ok(ToolResultContent.Json objDoc)
+        | Some other -> Ok(ToolResultContent.Unknown other)
+
+    let private decodeRequestToolDefinition (toolDoc: JDoc) : Result<ToolDefinition, ProviderError> =
+        match tryStr "type" toolDoc with
+        | Some "function" ->
+            let targetObj = tryField "function" toolDoc |> Option.defaultValue toolDoc
+
+            match tryStr "name" targetObj with
+            | Some name when not (String.IsNullOrWhiteSpace name) ->
+                let schema = tryField "parameters" targetObj |> Option.defaultValue (DObj [])
+
+                Ok {
+                    Name = name
+                    Description = tryStr "description" targetObj |> Option.defaultValue ""
+                    InputSchema = schema
+                    Strict = tryBool "strict" targetObj
+                }
+            | _ ->
+                Error(
+                    ProviderError.PermanentClient(
+                        400,
+                        "OpenAI Responses function tool definition requires non-empty 'name'."
+                    )
+                )
+        | _ -> Error(ProviderError.PermanentClient(400, "OpenAI Responses tool definition requires 'type = function'."))
+
+    let private decodeRequestToolChoice (choiceDoc: JDoc) : ToolChoice =
+        match choiceDoc with
+        | DStr "auto" -> ToolChoice.Auto
+        | DStr "required" -> ToolChoice.Any
+        | DStr "none" -> ToolChoice.None
+        | DObj _ when tryStr "type" choiceDoc = Some "function" ->
+            let nameOpt =
+                tryStr "name" choiceDoc
+                |> Option.orElseWith (fun () -> tryField "function" choiceDoc |> Option.bind (tryStr "name"))
+
+            match nameOpt with
+            | Some name when not (String.IsNullOrWhiteSpace name) -> ToolChoice.Specific name
+            | _ -> ToolChoice.Unknown choiceDoc
+        | _ -> ToolChoice.Unknown choiceDoc
+
+    let private decodeRequestTextFormat (textDoc: JDoc) : OutputConstraint option =
+        match tryField "format" textDoc with
+        | None
+        | Some DNull -> None
+        | Some fmtDoc ->
+            match tryStr "type" fmtDoc with
+            | Some "json_object" -> Some OutputConstraint.JsonObject
+            | Some "json_schema" ->
+                match tryStr "name" fmtDoc, tryField "schema" fmtDoc with
+                | Some name, Some schema when not (String.IsNullOrWhiteSpace name) ->
+                    let descOpt = tryStr "description" fmtDoc
+                    let strict = tryBool "strict" fmtDoc |> Option.defaultValue false
+                    Some(OutputConstraint.JsonSchema(name, descOpt, schema, strict))
+                | _ -> Some(OutputConstraint.Unknown fmtDoc)
+            | Some "grammar" ->
+                match tryStr "syntax" fmtDoc, tryStr "definition" fmtDoc with
+                | Some syn, Some def -> Some(OutputConstraint.Grammar(syn, def))
+                | _ -> Some(OutputConstraint.Unknown fmtDoc)
+            | _ -> Some(OutputConstraint.Unknown fmtDoc)
+
+    let private decodeRequestReasoning (reasoningDoc: JDoc) : EffortLevel option * ThinkingMode option =
+        match reasoningDoc with
+        | DObj fields ->
+            let effortOpt = tryStr "effort" reasoningDoc |> Option.map EffortLevel.ofWire
+
+            let thinkingOpt =
+                match tryStr "summary" reasoningDoc with
+                | Some _ -> Some ThinkingMode.Adaptive
+                | None ->
+                    let unknownKeys =
+                        fields |> List.exists (fun (k, _) -> k <> "effort" && k <> "summary")
+
+                    if unknownKeys then
+                        Some(ThinkingMode.Unknown reasoningDoc)
+                    else
+                        None
+
+            effortOpt, thinkingOpt
+        | _ -> None, Some(ThinkingMode.Unknown reasoningDoc)
+
+    /// Decode an outbound OpenAI `/v1/responses` request payload back into a typed `CallRequest`.
+    let readRequest (doc: JDoc) : Result<CallRequest, ProviderError> =
+        match doc with
+        | DObj _ ->
+            match tryStr "model" doc with
+            | None ->
+                Error(
+                    ProviderError.PermanentClient(400, "OpenAI Responses request is missing required 'model' string.")
+                )
+            | Some rawModel when String.IsNullOrWhiteSpace rawModel ->
+                Error(ProviderError.PermanentClient(400, "OpenAI Responses request 'model' must be non-empty."))
+            | Some rawModel ->
+                let systemBlocks = ResizeArray<ContentBlock>()
+
+                match tryStr "instructions" doc with
+                | Some instr when not (String.IsNullOrWhiteSpace instr) -> systemBlocks.Add(ContentBlock.Text instr)
+                | _ -> ()
+
+                let inputRes =
+                    match tryField "input" doc with
+                    | Some(DStr singleText) -> Ok [ Message.userText singleText ]
+                    | Some(DArr rawItems) ->
+                        let emitted = ResizeArray<Message>()
+                        let mutable seenTurn = systemBlocks.Count > 0
+                        let mutable toolNames = Map.empty<string, string>
+
+                        let appendRoleBlocks (role: MessageRole) (blocks: ContentBlock list) =
+                            if emitted.Count > 0 && emitted[emitted.Count - 1].Role = role then
+                                let lastIdx = emitted.Count - 1
+                                let prev = emitted[lastIdx]
+
+                                emitted[lastIdx] <- {
+                                    prev with
+                                        Content = prev.Content @ blocks
+                                }
+                            else
+                                emitted.Add { Role = role; Content = blocks }
+
+                        let rec loopItems rem =
+                            match rem with
+                            | [] -> Ok(List.ofSeq emitted)
+                            | itemDoc :: rest ->
+                                match itemDoc with
+                                | DObj _ ->
+                                    match tryStr "type" itemDoc, tryStr "role" itemDoc with
+                                    | (Some "message" | None), Some roleWire ->
+                                        match decodeRequestMessageContent (tryField "content" itemDoc) with
+                                        | Error err -> Error err
+                                        | Ok blocks ->
+                                            if roleWire = "system" && not seenTurn then
+                                                for b in blocks do
+                                                    systemBlocks.Add b
+                                            else
+                                                seenTurn <- true
+                                                appendRoleBlocks (MessageRole.ofWire roleWire) blocks
+
+                                            loopItems rest
+                                    | Some "reasoning", _ ->
+                                        seenTurn <- true
+
+                                        let summaryText =
+                                            match tryField "summary" itemDoc |> Option.bind asArray with
+                                            | Some sArr -> sArr |> List.choose (tryStr "text") |> String.concat "\n"
+                                            | None -> ""
+
+                                        let encOpt = tryStr "encrypted_content" itemDoc
+
+                                        let thinkBlock =
+                                            match summaryText, encOpt with
+                                            | "", Some enc when not (String.IsNullOrEmpty enc) ->
+                                                ContentBlock.RedactedThinking enc
+                                            | txt, eOpt -> ContentBlock.Thinking(txt, eOpt)
+
+                                        appendRoleBlocks MessageRole.Assistant [ thinkBlock ]
+                                        loopItems rest
+                                    | Some "function_call", _ ->
+                                        seenTurn <- true
+
+                                        let callIdOpt =
+                                            tryStr "call_id" itemDoc
+                                            |> Option.orElseWith (fun () -> tryStr "id" itemDoc)
+
+                                        match callIdOpt, tryStr "name" itemDoc with
+                                        | Some callId, Some name when
+                                            not (String.IsNullOrWhiteSpace callId)
+                                            && not (String.IsNullOrWhiteSpace name)
+                                            ->
+                                            let rawArgs = tryStr "arguments" itemDoc |> Option.defaultValue "{}"
+
+                                            match
+                                                parseJsonArguments "OpenAI Responses request function_call" rawArgs
+                                            with
+                                            | Error err -> Error err
+                                            | Ok argsDoc ->
+                                                toolNames <- Map.add callId name toolNames
+
+                                                appendRoleBlocks MessageRole.Assistant [
+                                                    ContentBlock.ToolUse(callId, name, argsDoc)
+                                                ]
+
+                                                loopItems rest
+                                        | _ ->
+                                            Error(
+                                                ProviderError.PermanentClient(
+                                                    400,
+                                                    "OpenAI Responses 'function_call' item requires non-empty 'call_id' and 'name'."
+                                                )
+                                            )
+                                    | Some "function_call_output", _ ->
+                                        seenTurn <- true
+
+                                        match tryStr "call_id" itemDoc with
+                                        | Some callId when not (String.IsNullOrWhiteSpace callId) ->
+                                            match decodeRequestToolOutput (tryField "output" itemDoc) with
+                                            | Error err -> Error err
+                                            | Ok resContent ->
+                                                let isErr = tryBool "is_error" itemDoc |> Option.defaultValue false
+                                                let resolvedName = Map.tryFind callId toolNames
+
+                                                appendRoleBlocks MessageRole.User [
+                                                    ContentBlock.ToolResult(callId, resolvedName, resContent, isErr)
+                                                ]
+
+                                                loopItems rest
+                                        | _ ->
+                                            Error(
+                                                ProviderError.PermanentClient(
+                                                    400,
+                                                    "OpenAI Responses 'function_call_output' item requires non-empty 'call_id'."
+                                                )
+                                            )
+                                    | _ ->
+                                        seenTurn <- true
+
+                                        let targetRole =
+                                            if emitted.Count > 0 then
+                                                emitted[emitted.Count - 1].Role
+                                            else
+                                                MessageRole.User
+
+                                        appendRoleBlocks targetRole [ ContentBlock.Unknown itemDoc ]
+                                        loopItems rest
+                                | _ ->
+                                    Error(
+                                        ProviderError.PermanentClient(
+                                            400,
+                                            "OpenAI Responses 'input' array items must be JSON objects."
+                                        )
+                                    )
+
+                        loopItems rawItems
+                    | _ ->
+                        Error(
+                            ProviderError.PermanentClient(
+                                400,
+                                "OpenAI Responses request requires 'input' as a string or array of items."
+                            )
+                        )
+
+                let toolsRes =
+                    match tryField "tools" doc with
+                    | None
+                    | Some DNull -> Ok []
+                    | Some(DArr rawTools) -> mapResultList decodeRequestToolDefinition rawTools
+                    | Some _ ->
+                        Error(
+                            ProviderError.PermanentClient(400, "OpenAI Responses request 'tools' must be a JSON array.")
+                        )
+
+                let maxTokRes =
+                    match tryField "max_output_tokens" doc with
+                    | None
+                    | Some DNull -> Ok None
+                    | Some mtDoc ->
+                        match asInt mtDoc with
+                        | Some n when n > 0 -> Ok(Some n)
+                        | _ ->
+                            Error(
+                                ProviderError.PermanentClient(
+                                    400,
+                                    "OpenAI Responses 'max_output_tokens' must be a positive integer."
+                                )
+                            )
+
+                match inputRes, toolsRes, maxTokRes with
+                | Error err, _, _ -> Error err
+                | _, Error err, _ -> Error err
+                | _, _, Error err -> Error err
+                | Ok msgs, Ok tools, Ok maxTokOpt ->
+                    let effortOpt, thinkingOpt =
+                        match tryField "reasoning" doc with
+                        | None
+                        | Some DNull -> None, None
+                        | Some rDoc -> decodeRequestReasoning rDoc
+
+                    let responseSchemaOpt = tryField "text" doc |> Option.bind decodeRequestTextFormat
+
+                    let options: CallOptions = {
+                        Model = Some(rawModel.Trim())
+                        MaxTokens = maxTokOpt
+                        Temperature = tryFloat "temperature" doc
+                        Effort = effortOpt
+                        Thinking = thinkingOpt
+                        CacheHints = []
+                        ToolChoice = tryField "tool_choice" doc |> Option.map decodeRequestToolChoice
+                        ResponseSchema = responseSchemaOpt
+                        StopSequences = []
+                    }
+
+                    Ok {
+                        System = List.ofSeq systemBlocks
+                        Messages = msgs
+                        Tools = tools
+                        Options = options
+                    }
+        | _ -> Error(ProviderError.PermanentClient(400, "OpenAI Responses request payload must be a JSON object."))
+
+    /// Parse an outbound OpenAI `/v1/responses` JSON text body into a typed `CallRequest`.
+    let readRequestJson (json: string) : Result<CallRequest, ProviderError> =
+        readDoc "OpenAI Responses request" json |> Result.bind readRequest
+
     let private parseUsage (usageDoc: JDoc) : Usage option =
         match tryInt "input_tokens" usageDoc, tryInt "output_tokens" usageDoc with
         | Some inputTokens, Some outputTokens ->

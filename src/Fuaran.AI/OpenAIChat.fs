@@ -301,6 +301,464 @@ module OpenAIChat =
     /// Build a streaming OpenAI `/v1/chat/completions` request payload (`"stream": true` with `include_usage`).
     let buildStreamRequest (request: CallRequest) : Result<JDoc, ProviderError> = buildRequestWith None true request
 
+    let private decodeRequestImagePart (partDoc: JDoc) : ImageSource =
+        match tryField "image_url" partDoc with
+        | Some imgObj ->
+            match tryStr "url" imgObj with
+            | Some rawUrl ->
+                match tryParseDataUrl rawUrl with
+                | Some base64Src -> base64Src
+                | None -> ImageSource.Url(None, rawUrl)
+            | None -> ImageSource.Unknown partDoc
+        | None -> ImageSource.Unknown partDoc
+
+    let private decodeRequestContentParts (contentOpt: JDoc option) : Result<ContentBlock list, ProviderError> =
+        match contentOpt with
+        | None
+        | Some DNull -> Ok []
+        | Some(DStr s) -> Ok [ ContentBlock.Text s ]
+        | Some(DArr parts) ->
+            parts
+            |> mapResultList (fun part ->
+                match part with
+                | DObj _ ->
+                    match tryStr "type" part with
+                    | Some "text" ->
+                        match tryStr "text" part with
+                        | Some t -> Ok(ContentBlock.Text t)
+                        | None ->
+                            Error(
+                                ProviderError.PermanentClient(
+                                    400,
+                                    "OpenAI Chat 'text' content part is missing string field 'text'."
+                                )
+                            )
+                    | Some "refusal" ->
+                        let refusalText = tryStr "refusal" part |> Option.defaultValue ""
+                        Ok(ContentBlock.Text refusalText)
+                    | Some "image_url" -> Ok(ContentBlock.Image(decodeRequestImagePart part))
+                    | _ -> Ok(ContentBlock.Unknown part)
+                | _ ->
+                    Error(
+                        ProviderError.PermanentClient(
+                            400,
+                            "OpenAI Chat content part array entries must be JSON objects."
+                        )
+                    ))
+        | Some _ ->
+            Error(
+                ProviderError.PermanentClient(
+                    400,
+                    "OpenAI Chat message 'content' must be a string, null, or array of content parts."
+                )
+            )
+
+    let private decodeRequestToolCall
+        (toolNames: Map<string, string>)
+        (callDoc: JDoc)
+        : Result<ContentBlock * Map<string, string>, ProviderError> =
+        match tryStr "id" callDoc, tryField "function" callDoc with
+        | Some id, Some fnObj when not (String.IsNullOrWhiteSpace id) ->
+            match tryStr "name" fnObj with
+            | Some name when not (String.IsNullOrWhiteSpace name) ->
+                let rawArgs = tryStr "arguments" fnObj |> Option.defaultValue "{}"
+
+                parseJsonArguments "OpenAI Chat request tool_calls" rawArgs
+                |> Result.map (fun inputDoc -> ContentBlock.ToolUse(id, name, inputDoc), Map.add id name toolNames)
+            | _ ->
+                Error(
+                    ProviderError.PermanentClient(
+                        400,
+                        "OpenAI Chat request tool_call is missing non-empty 'function.name'."
+                    )
+                )
+        | _ ->
+            Error(
+                ProviderError.PermanentClient(
+                    400,
+                    "OpenAI Chat request tool_call requires non-empty 'id' and 'function' object."
+                )
+            )
+
+    let private decodeRequestToolResultContent (contentOpt: JDoc option) : Result<ToolResultContent, ProviderError> =
+        match contentOpt with
+        | None
+        | Some DNull -> Ok(ToolResultContent.Text "")
+        | Some(DStr s) -> Ok(ToolResultContent.Text s)
+        | Some(DArr parts as rawArr) ->
+            let texts =
+                parts
+                |> List.choose (fun p ->
+                    if tryStr "type" p = Some "text" then
+                        tryStr "text" p
+                    else
+                        None)
+
+            if not parts.IsEmpty && texts.Length = parts.Length then
+                Ok(ToolResultContent.Text(String.concat "\n" texts))
+            else
+                Ok(ToolResultContent.Unknown rawArr)
+        | Some(DObj _ as objDoc) -> Ok(ToolResultContent.Json objDoc)
+        | Some _ ->
+            Error(
+                ProviderError.PermanentClient(
+                    400,
+                    "OpenAI Chat 'tool' message content must be a string, object, or array of text parts."
+                )
+            )
+
+    let private decodeRequestToolDefinition (toolDoc: JDoc) : Result<ToolDefinition, ProviderError> =
+        match tryStr "type" toolDoc, tryField "function" toolDoc with
+        | Some "function", Some fnObj ->
+            match tryStr "name" fnObj with
+            | Some name when not (String.IsNullOrWhiteSpace name) ->
+                let schema = tryField "parameters" fnObj |> Option.defaultValue (DObj [])
+
+                Ok {
+                    Name = name
+                    Description = tryStr "description" fnObj |> Option.defaultValue ""
+                    InputSchema = schema
+                    Strict = tryBool "strict" fnObj
+                }
+            | _ ->
+                Error(
+                    ProviderError.PermanentClient(
+                        400,
+                        "OpenAI Chat tool definition requires non-empty 'function.name'."
+                    )
+                )
+        | _ ->
+            Error(
+                ProviderError.PermanentClient(
+                    400,
+                    "OpenAI Chat tool definition requires 'type = function' and a 'function' object."
+                )
+            )
+
+    let private decodeRequestToolChoice (choiceDoc: JDoc) : ToolChoice =
+        match choiceDoc with
+        | DStr "auto" -> ToolChoice.Auto
+        | DStr "required" -> ToolChoice.Any
+        | DStr "none" -> ToolChoice.None
+        | DObj _ when tryStr "type" choiceDoc = Some "function" ->
+            match tryField "function" choiceDoc |> Option.bind (tryStr "name") with
+            | Some name when not (String.IsNullOrWhiteSpace name) -> ToolChoice.Specific name
+            | _ -> ToolChoice.Unknown choiceDoc
+        | _ -> ToolChoice.Unknown choiceDoc
+
+    let private decodeRequestOutputConstraint (doc: JDoc) : Result<OutputConstraint option, ProviderError> =
+        match tryField "grammar" doc with
+        | Some(DStr g) when not (String.IsNullOrWhiteSpace g) -> Ok(Some(OutputConstraint.GbnfGrammar g))
+        | Some _ -> Error(ProviderError.PermanentClient(400, "OpenAI Chat 'grammar' must be a non-empty string."))
+        | None ->
+            match tryField "guided_grammar" doc with
+            | Some(DStr g) when not (String.IsNullOrWhiteSpace g) ->
+                match tryStr "guided_decoding_backend" doc with
+                | Some "guidance" -> Ok(Some(OutputConstraint.LlGuidance g))
+                | _ -> Ok(Some(OutputConstraint.XGrammar g))
+            | Some _ ->
+                Error(ProviderError.PermanentClient(400, "OpenAI Chat 'guided_grammar' must be a non-empty string."))
+            | None ->
+                match tryField "guided_json" doc with
+                | Some(DObj _ as schemaDoc) ->
+                    Ok(Some(OutputConstraint.JsonSchema("guided_json", None, schemaDoc, true)))
+                | _ ->
+                    match tryField "response_format" doc with
+                    | None
+                    | Some DNull -> Ok None
+                    | Some rfDoc ->
+                        match tryStr "type" rfDoc with
+                        | Some "json_object" -> Ok(Some OutputConstraint.JsonObject)
+                        | Some "json_schema" ->
+                            match tryField "json_schema" rfDoc with
+                            | Some jsObj ->
+                                match tryStr "name" jsObj, tryField "schema" jsObj with
+                                | Some name, Some schema when not (String.IsNullOrWhiteSpace name) ->
+                                    let descOpt = tryStr "description" jsObj
+                                    let strict = tryBool "strict" jsObj |> Option.defaultValue false
+                                    Ok(Some(OutputConstraint.JsonSchema(name, descOpt, schema, strict)))
+                                | _ -> Ok(Some(OutputConstraint.Unknown rfDoc))
+                            | None -> Ok(Some(OutputConstraint.Unknown rfDoc))
+                        | Some "grammar" ->
+                            match tryField "grammar" rfDoc with
+                            | Some gObj ->
+                                match tryStr "syntax" gObj, tryStr "definition" gObj with
+                                | Some syn, Some def -> Ok(Some(OutputConstraint.Grammar(syn, def)))
+                                | _ -> Ok(Some(OutputConstraint.Unknown rfDoc))
+                            | None -> Ok(Some(OutputConstraint.Unknown rfDoc))
+                        | Some "structural_tag" ->
+                            match tryField "structures" rfDoc |> Option.bind asArray with
+                            | Some(first :: _) ->
+                                match tryStr "begin" first, tryStr "end" first, tryField "schema" first with
+                                | Some bTag, Some eTag, Some sDoc ->
+                                    match JDoc.toJVal sDoc with
+                                    | Ok jval -> Ok(Some(OutputConstraint.StructuralTag(bTag, eTag, jval)))
+                                    | Error _ -> Ok(Some(OutputConstraint.Unknown rfDoc))
+                                | _ -> Ok(Some(OutputConstraint.Unknown rfDoc))
+                            | _ -> Ok(Some(OutputConstraint.Unknown rfDoc))
+                        | _ -> Ok(Some(OutputConstraint.Unknown rfDoc))
+
+    /// Decode an outbound OpenAI `/v1/chat/completions` (or OpenAI-compatible) request payload back into a typed `CallRequest`.
+    let readRequest (doc: JDoc) : Result<CallRequest, ProviderError> =
+        match doc with
+        | DObj _ ->
+            match tryStr "model" doc with
+            | None ->
+                Error(ProviderError.PermanentClient(400, "OpenAI Chat request is missing required 'model' string."))
+            | Some rawModel when String.IsNullOrWhiteSpace rawModel ->
+                Error(ProviderError.PermanentClient(400, "OpenAI Chat request 'model' must be non-empty."))
+            | Some rawModel ->
+                match tryField "messages" doc with
+                | Some(DArr rawMsgs) ->
+                    let systemBlocks = ResizeArray<ContentBlock>()
+                    let emittedMsgs = ResizeArray<Message>()
+                    let pendingToolResults = ResizeArray<ContentBlock>()
+                    let mutable seenConversationTurn = false
+                    let mutable toolNames = Map.empty<string, string>
+                    let mutable lastRoleWasToolCoalesceableUser = false
+
+                    let flushPendingTools () =
+                        if pendingToolResults.Count > 0 then
+                            let blocks = List.ofSeq pendingToolResults
+                            pendingToolResults.Clear()
+                            emittedMsgs.Add(Message.user blocks)
+                            lastRoleWasToolCoalesceableUser <- true
+
+                    let rec decodeMessages rem =
+                        match rem with
+                        | [] ->
+                            flushPendingTools ()
+                            Ok()
+                        | msgDoc :: rest ->
+                            match tryStr "role" msgDoc with
+                            | None ->
+                                Error(
+                                    ProviderError.PermanentClient(
+                                        400,
+                                        "OpenAI Chat request message is missing 'role' string."
+                                    )
+                                )
+                            | Some "system" when not seenConversationTurn ->
+                                match decodeRequestContentParts (tryField "content" msgDoc) with
+                                | Error err -> Error err
+                                | Ok blocks ->
+                                    for b in blocks do
+                                        systemBlocks.Add b
+
+                                    decodeMessages rest
+                            | Some "assistant" ->
+                                seenConversationTurn <- true
+                                flushPendingTools ()
+                                lastRoleWasToolCoalesceableUser <- false
+                                let contentFieldOpt = tryField "content" msgDoc
+
+                                let textBlocksRes =
+                                    match contentFieldOpt with
+                                    | None
+                                    | Some DNull -> Ok []
+                                    | Some(DStr "") -> Ok []
+                                    | Some other -> decodeRequestContentParts (Some other)
+
+                                let toolCallsRes =
+                                    match tryField "tool_calls" msgDoc with
+                                    | None
+                                    | Some DNull ->
+                                        match tryField "function_call" msgDoc with
+                                        | Some fnObj ->
+                                            match tryStr "name" fnObj with
+                                            | Some fnName when not (String.IsNullOrWhiteSpace fnName) ->
+                                                let rawArgs = tryStr "arguments" fnObj |> Option.defaultValue "{}"
+
+                                                parseJsonArguments "OpenAI Chat request function_call" rawArgs
+                                                |> Result.map (fun inDoc ->
+                                                    let synthId = "legacy_call_" + fnName
+                                                    toolNames <- Map.add synthId fnName toolNames
+                                                    [ ContentBlock.ToolUse(synthId, fnName, inDoc) ])
+                                            | _ ->
+                                                Error(
+                                                    ProviderError.PermanentClient(
+                                                        400,
+                                                        "OpenAI Chat legacy 'function_call' requires non-empty 'name'."
+                                                    )
+                                                )
+                                        | None -> Ok []
+                                    | Some(DArr rawCalls) ->
+                                        let rec loopCalls acc curNames remCalls =
+                                            match remCalls with
+                                            | [] ->
+                                                toolNames <- curNames
+                                                Ok(List.rev acc)
+                                            | c :: rs ->
+                                                match decodeRequestToolCall curNames c with
+                                                | Error err -> Error err
+                                                | Ok(blk, nextNames) -> loopCalls (blk :: acc) nextNames rs
+
+                                        loopCalls [] toolNames rawCalls
+                                    | Some _ ->
+                                        Error(
+                                            ProviderError.PermanentClient(
+                                                400,
+                                                "OpenAI Chat assistant 'tool_calls' must be an array."
+                                            )
+                                        )
+
+                                match textBlocksRes, toolCallsRes with
+                                | Error err, _ -> Error err
+                                | _, Error err -> Error err
+                                | Ok textBlks, Ok callBlks ->
+                                    let combined =
+                                        match textBlks, callBlks with
+                                        | [], [] -> [ ContentBlock.Text "" ]
+                                        | tb, cb -> tb @ cb
+
+                                    emittedMsgs.Add(Message.assistant combined)
+                                    decodeMessages rest
+
+                            | Some "tool" ->
+                                seenConversationTurn <- true
+
+                                match tryStr "tool_call_id" msgDoc with
+                                | Some callId when not (String.IsNullOrWhiteSpace callId) ->
+                                    match decodeRequestToolResultContent (tryField "content" msgDoc) with
+                                    | Error err -> Error err
+                                    | Ok resContent ->
+                                        let isErr = tryBool "is_error" msgDoc |> Option.defaultValue false
+                                        let resolvedName = Map.tryFind callId toolNames
+
+                                        let trBlock = ContentBlock.ToolResult(callId, resolvedName, resContent, isErr)
+
+                                        if lastRoleWasToolCoalesceableUser && emittedMsgs.Count > 0 then
+                                            let lastIdx = emittedMsgs.Count - 1
+                                            let prev = emittedMsgs[lastIdx]
+
+                                            emittedMsgs[lastIdx] <- {
+                                                prev with
+                                                    Content = prev.Content @ [ trBlock ]
+                                            }
+                                        else
+                                            pendingToolResults.Add trBlock
+
+                                        decodeMessages rest
+                                | _ ->
+                                    Error(
+                                        ProviderError.PermanentClient(
+                                            400,
+                                            "OpenAI Chat 'tool' message requires non-empty 'tool_call_id'."
+                                        )
+                                    )
+
+                            | Some roleWire ->
+                                seenConversationTurn <- true
+
+                                match decodeRequestContentParts (tryField "content" msgDoc) with
+                                | Error err -> Error err
+                                | Ok blocks ->
+                                    if roleWire = "user" then
+                                        let prefixTools = List.ofSeq pendingToolResults
+                                        pendingToolResults.Clear()
+                                        emittedMsgs.Add(Message.user (prefixTools @ blocks))
+                                        lastRoleWasToolCoalesceableUser <- true
+                                    else
+                                        flushPendingTools ()
+                                        lastRoleWasToolCoalesceableUser <- false
+
+                                        emittedMsgs.Add {
+                                            Role = MessageRole.ofWire roleWire
+                                            Content = blocks
+                                        }
+
+                                    decodeMessages rest
+
+                    let toolsRes =
+                        match tryField "tools" doc with
+                        | None
+                        | Some DNull -> Ok []
+                        | Some(DArr rawTools) -> mapResultList decodeRequestToolDefinition rawTools
+                        | Some _ ->
+                            Error(
+                                ProviderError.PermanentClient(400, "OpenAI Chat request 'tools' must be a JSON array.")
+                            )
+
+                    let maxTokRes =
+                        let rawMaxOpt =
+                            match tryField "max_completion_tokens" doc with
+                            | Some v when v <> DNull -> Some v
+                            | _ ->
+                                match tryField "max_tokens" doc with
+                                | Some v when v <> DNull -> Some v
+                                | _ -> None
+
+                        match rawMaxOpt with
+                        | None -> Ok None
+                        | Some mtDoc ->
+                            match asInt mtDoc with
+                            | Some n when n > 0 -> Ok(Some n)
+                            | _ ->
+                                Error(
+                                    ProviderError.PermanentClient(
+                                        400,
+                                        "OpenAI Chat max_completion_tokens / max_tokens must be a positive integer."
+                                    )
+                                )
+
+                    let stopRes =
+                        match tryField "stop" doc with
+                        | None
+                        | Some DNull -> Ok []
+                        | Some(DStr s) -> Ok [ s ]
+                        | Some(DArr items) ->
+                            if items |> List.forall (fun x -> Option.isSome (asString x)) then
+                                Ok(items |> List.choose asString)
+                            else
+                                Error(
+                                    ProviderError.PermanentClient(
+                                        400,
+                                        "OpenAI Chat 'stop' array entries must be strings."
+                                    )
+                                )
+                        | Some _ ->
+                            Error(
+                                ProviderError.PermanentClient(
+                                    400,
+                                    "OpenAI Chat 'stop' must be a string or array of strings."
+                                )
+                            )
+
+                    match decodeMessages rawMsgs, toolsRes, maxTokRes, stopRes, decodeRequestOutputConstraint doc with
+                    | Error err, _, _, _, _ -> Error err
+                    | _, Error err, _, _, _ -> Error err
+                    | _, _, Error err, _, _ -> Error err
+                    | _, _, _, Error err, _ -> Error err
+                    | _, _, _, _, Error err -> Error err
+                    | Ok(), Ok tools, Ok maxTokOpt, Ok stopSeqs, Ok constraintOpt ->
+                        let options: CallOptions = {
+                            Model = Some(rawModel.Trim())
+                            MaxTokens = maxTokOpt
+                            Temperature = tryFloat "temperature" doc
+                            Effort = tryStr "reasoning_effort" doc |> Option.map EffortLevel.ofWire
+                            Thinking = None
+                            CacheHints = []
+                            ToolChoice = tryField "tool_choice" doc |> Option.map decodeRequestToolChoice
+                            ResponseSchema = constraintOpt
+                            StopSequences = stopSeqs
+                        }
+
+                        Ok {
+                            System = List.ofSeq systemBlocks
+                            Messages = List.ofSeq emittedMsgs
+                            Tools = tools
+                            Options = options
+                        }
+                | _ ->
+                    Error(
+                        ProviderError.PermanentClient(400, "OpenAI Chat request is missing required 'messages' array.")
+                    )
+        | _ -> Error(ProviderError.PermanentClient(400, "OpenAI Chat request payload must be a JSON object."))
+
+    /// Parse an outbound OpenAI `/v1/chat/completions` JSON text body into a typed `CallRequest`.
+    let readRequestJson (json: string) : Result<CallRequest, ProviderError> =
+        readDoc "OpenAI Chat request" json |> Result.bind readRequest
+
     let private mapFinishReason (hasToolUse: bool) (rawOpt: string option) : StopReason =
         match rawOpt with
         | Some "stop" -> StopReason.EndTurn
